@@ -2229,7 +2229,7 @@ function renderStaffList(){
         <select id="date-select">${dateOptions}</select>
       </div>
       <div class="toolbar-actions-grid">
-        <button class="btn secondary" type="button" id="reprint-unpacked-btn" ${!State.date?'disabled':''}>🖨️ พิมพ์ใบที่ยังแพ็คไม่ครบ</button>
+        <button class="btn secondary" type="button" id="reprint-unpacked-btn" ${!State.date?'disabled':''}>🖨️ เลือกพิมพ์ใบปะหน้าใหม่</button>
         <button class="btn secondary" id="export-stock-btn" ${!State.date||total===0?'disabled':''}>📊 Export สรุปสต็อก</button>
         <button class="btn secondary" id="export-photos-btn" ${!State.date||total===0?'disabled':''}>🗂️ Export รูป (ZIP)</button>
         <button class="btn secondary" id="voice-toggle-btn">${voiceToggleLabel()}</button>
@@ -7434,7 +7434,7 @@ function unpackedRows(entries){
 }
 function unpackedOriginalIds(order){return (order.originalOrderIds?.length?order.originalOrderIds:[order.orderId]).map(String);}
 function unpackedSignature(rows){
-  return JSON.stringify(rows.map(o=>[o.orderId,unpackedOriginalIds(o).sort(),o.packageId||'',o.tracking||'',o.items.map(i=>[i.code,Number(i.qtyRequired)])]).sort((a,b)=>a[0].localeCompare(b[0])));
+  return JSON.stringify(rows.map(o=>[o.orderId,unpackedOriginalIds(o).sort(),o.packageId||'',o.tracking||'',reprintPacked(o),o.items.map(i=>[i.code,Number(i.qtyRequired)])]).sort((a,b)=>a[0].localeCompare(b[0])));
 }
 async function readUnpackedRows(date){
   if(!/^\d{4}-\d{2}-\d{2}$/.test(date))throw new Error('กรุณาเลือกวันที่ก่อน');
@@ -7569,16 +7569,16 @@ async function prepareCachedRecoveryLabels(orders,rows,onProgress=()=>{},capabil
   return {files,results};
 }
 
-async function performUnpackedReprint(date,plannedRows,onProgress=()=>{}){
+async function performUnpackedReprint(date,plannedRows,onProgress=()=>{},options={}){
   if(State.labelPrintBusy||State.autoBotRunning)throw new Error('มีรอบพิมพ์กำลังทำงาน กรุณารอให้เสร็จก่อน');
   State.labelPrintBusy=true;
   try{
     onProgress('ตรวจคิว 9920 UW...');
     const initialQueue=await checkUnpackedPrintQueue();
     onProgress('อ่านสถานะแพ็คปัจจุบัน...');
-    const fresh=await readUnpackedRows(date),wanted=new Set(plannedRows.map(o=>o.orderId));
+    const fresh=options.allowPacked?await readSelectableReprintRows(date):await readUnpackedRows(date),wanted=new Set(plannedRows.map(o=>o.orderId));
     const selectedRows=fresh.filter(o=>wanted.has(o.orderId));
-    if(!selectedRows.length)throw new Error('รายการที่เลือกแพ็คครบหรือยกเลิกแล้ว ไม่ต้องส่งพิมพ์');
+    if(!selectedRows.length)throw new Error('ไม่มีรายการที่เลือกให้พิมพ์ หรือถูกยกเลิกแล้ว');
     if(unpackedSignature(selectedRows)!==unpackedSignature(plannedRows))throw new Error('สถานะออเดอร์เปลี่ยนแล้ว กรุณาปิดแล้วเปิดรายการตรวจสอบใหม่ก่อนพิมพ์');
     if(selectedRows.some(o=>new Set((o.shipmentRefs||[]).map(r=>r.packageId||r.tracking)).size>1))throw new Error('มีข้อมูลกลุ่มเก่าที่แยกหลายพัสดุ กรุณาแยกออเดอร์ให้ตรงกับ TikTok ก่อนพิมพ์');
     const ids=[...new Set(selectedRows.flatMap(unpackedOriginalIds))];
@@ -7598,7 +7598,7 @@ async function performUnpackedReprint(date,plannedRows,onProgress=()=>{}){
     onProgress('ตรวจว่าไม่มีรายการเพิ่งแพ็คครบระหว่างเตรียมไฟล์...');
     const allRows=await sListValues('order:'+date+':',true,true);
     const all=allRows.map(e=>JSON.parse(e.value));
-    const stillPending=unpackedRows(allRows).filter(o=>wanted.has(o.orderId));
+    const stillPending=(options.allowPacked?selectableReprintRows(allRows):unpackedRows(allRows)).filter(o=>wanted.has(o.orderId));
     if(unpackedSignature(stillPending)!==unpackedSignature(selectedRows))throw new Error('มีออเดอร์เพิ่งแพ็คครบหรือข้อมูลเปลี่ยนระหว่างเตรียม PDF กรุณาตรวจรายการใหม่');
     const forbidden=all.filter(o=>!wanted.has(o.orderId)).flatMap(unpackedOriginalIds);
     const checked=await recoveryParcelFiles(batch.files,orders,onProgress);
@@ -7607,7 +7607,7 @@ async function performUnpackedReprint(date,plannedRows,onProgress=()=>{}){
     const receipts=await submitLabelFiles(batch.files,true,'packcheck_unpacked_reprint_v1:'+date+':',onProgress);
     onProgress('บันทึกประวัติส่งพิมพ์...');
     const key='unpacked-reprint:'+date+':'+Date.now()+'-'+crypto.randomUUID();
-    await sBatchSet([{key,value:JSON.stringify({date,at:Date.now(),by:State.staffName||'',orderIds:ids,receipts,duplicatesRemoved:checked.duplicates})}]);
+    await sBatchSet([{key,value:JSON.stringify({date,at:Date.now(),by:State.staffName||'',orderIds:ids,receipts,duplicatesRemoved:checked.duplicates,allowPacked:!!options.allowPacked,filter:options.filter||"pending"})}]);
     receipts.forEach(receipt=>{if(receipt.reprintKey)localStorage.removeItem(receipt.reprintKey);});
     return {count:selectedRows.length,labels:batch.files.length,duplicatesRemoved:checked.duplicates};
   }finally{State.labelPrintBusy=false;}
@@ -7617,47 +7617,74 @@ function closeUnpackedReprint(){
   dialog.element.remove();document.body.style.overflow=dialog.overflow;State.unpackedReprintDialog=null;
   if(dialog.trigger?.isConnected)dialog.trigger.focus({preventScroll:true});
 }
+// Manual reprint selection v1
+function reprintPacked(order){return !!order.items?.length&&order.items.every(i=>Number(i.qtyScanned||0)>=Number(i.qtyRequired||0));}
+function selectableReprintRows(entries){
+  return entries.map(entry=>JSON.parse(entry.value)).filter(order=>!order.cancelled&&Array.isArray(order.items)&&order.items.some(i=>Number(i.qtyRequired)>0));
+}
+async function readSelectableReprintRows(date){
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(date))throw new Error('กรุณาเลือกวันที่ก่อน');
+  return selectableReprintRows(await sListValues('order:'+date+':',true,true));
+}
 async function openUnpackedReprint(){
   if(State.labelPrintBusy||State.autoBotRunning){toast('กำลังส่งงานพิมพ์ กรุณารอ');return;}
   const date=State.date;if(!date){toast('กรุณาเลือกวันที่ก่อน');return;}
   try{
-    const rows=await readUnpackedRows(date);
-    if(!rows.length){toast('ไม่มีออเดอร์ที่ยังแพ็คไม่ครบในวันที่เลือก');return;}
+    const rows=await readSelectableReprintRows(date);
+    if(!rows.length){toast('ไม่มีออเดอร์สำหรับพิมพ์ใหม่ในวันที่เลือก');return;}
     closeUnpackedReprint();
     const element=document.createElement('div');element.className='modal-overlay show';element.style.zIndex='12000';
-    element.innerHTML=`<section class="modal-card wide" role="dialog" aria-modal="true" aria-labelledby="unpacked-reprint-title" style="max-height:88dvh;overflow:auto"><div style="display:flex;align-items:center;justify-content:space-between;gap:12px"><h2 id="unpacked-reprint-title" style="font-size:19px;margin:0">พิมพ์ใบที่ยังแพ็คไม่ครบ</h2><button type="button" class="btn secondary" id="unpacked-close" style="width:44px;min-width:44px;padding:10px">✕</button></div><p class="muted">วันที่ ${esc(fmtDateTH(date))} · ${rows.length} รายการ — ไม่รวมแพ็คครบและยกเลิก<br>เลือกจากทั้งวัน ไม่ได้จำกัดตามช่องค้นหา</p><div style="background:#fff5e8;border:1px solid #ffd8a0;border-radius:14px;padding:12px;font-size:13px;margin-bottom:12px">1. แพ็คและบันทึกใบที่พิมพ์ออกมาแล้วให้ครบก่อน<br>2. ยกเลิกงาน PackCheck เก่าที่ค้างในคิว Windows<br>3. ตรวจรายการด้านล่าง แล้วส่งพิมพ์เฉพาะที่ยังไม่ครบ</div><div id="unpacked-list" style="max-height:35dvh;overflow:auto"></div><label style="display:flex;align-items:flex-start;gap:8px;margin:14px 0"><input type="checkbox" id="unpacked-confirm" style="width:20px;height:20px;flex-shrink:0;margin:0">บันทึกแพ็คใบที่ออกแล้ว และจัดการคิวเก่าที่ค้างเรียบร้อยแล้ว</label><div id="unpacked-status" role="status" style="font-size:13px;margin:10px 0;white-space:pre-wrap"></div><button class="btn" type="button" id="unpacked-print" disabled>ส่งพิมพ์รายการที่เลือกเข้า 9920 UW</button></section>`;
-    const list=element.querySelector('#unpacked-list');
-    for(const row of rows){
-      const item=document.createElement('label');item.style.cssText='display:flex;gap:10px;align-items:flex-start;padding:12px 4px;border-bottom:1px solid var(--border)';
-      const required=row.items.reduce((s,i)=>s+Number(i.qtyRequired||0),0),scanned=row.items.reduce((s,i)=>s+Math.min(Number(i.qtyScanned||0),Number(i.qtyRequired||0)),0);
-      item.innerHTML=`<input type="checkbox" data-reprint-order="${esc(row.orderId)}" checked style="width:20px;height:20px;margin:1px 0;flex-shrink:0"><span style="overflow-wrap:anywhere;font-size:13px"><strong>${esc(row.orderId)}</strong><br><span class="muted">${esc(row.tracking||'ไม่มีเลขพัสดุ')} · แพ็ค ${scanned}/${required} ชิ้น</span></span>`;
-      list.append(item);
-    }
-    const dialog={element,date,rows,busy:false,trigger:document.activeElement,overflow:document.body.style.overflow};State.unpackedReprintDialog=dialog;
+    element.innerHTML=`<section class="modal-card wide" role="dialog" aria-modal="true" aria-labelledby="manual-reprint-title" style="max-height:90dvh;overflow:auto;max-width:680px"><div style="display:flex;align-items:center;justify-content:space-between;gap:12px"><h2 id="manual-reprint-title" style="font-size:19px;margin:0">เลือกพิมพ์ใบปะหน้าใหม่</h2><button type="button" class="btn secondary" id="unpacked-close" aria-label="ปิดรายการพิมพ์ใหม่" style="width:44px;min-width:44px;padding:10px">✕</button></div><p class="muted" style="margin:12px 0">วันที่ ${esc(fmtDateTH(date))} · ${rows.length} รายการ · ไม่รวมออเดอร์ยกเลิก</p><div id="manual-reprint-filters" role="group" aria-label="กรองตามผลแพ็ค" style="display:flex;gap:6px;margin-bottom:10px"><button type="button" class="btn secondary" data-reprint-filter="all" style="flex:1;padding:10px 4px;min-height:44px;font-size:12px"></button><button type="button" class="btn secondary" data-reprint-filter="pending" style="flex:1;padding:10px 4px;min-height:44px;font-size:12px"></button><button type="button" class="btn secondary" data-reprint-filter="packed" style="flex:1;padding:10px 4px;min-height:44px;font-size:12px"></button></div><input type="search" id="manual-reprint-search" aria-label="ค้นหาออเดอร์ที่จะพิมพ์ใหม่" placeholder="ค้นหา Order ID / เลขพัสดุ / ชื่อลูกค้า" autocomplete="off"><div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin:8px 0"><label style="display:flex;gap:8px;align-items:center;margin:0;font-size:13px;min-height:44px"><input type="checkbox" id="manual-reprint-select-all" style="width:20px;height:20px;margin:0"><span id="manual-reprint-visible-count"></span></label><button class="btn secondary" type="button" id="manual-reprint-clear" style="width:auto;padding:9px;font-size:12px">ล้างที่เลือก</button></div><div class="muted" style="font-size:11px;margin-bottom:8px">เปลี่ยนตัวกรองหรือคำค้นจะล้างการเลือก</div><div id="unpacked-list" style="max-height:31dvh;overflow:auto;border-top:1px solid var(--border)"></div><div id="manual-reprint-summary" role="status" style="padding:10px 0;font-size:13px;font-weight:700"></div><div style="background:#fff5e8;border:1px solid #ffd8a0;border-radius:12px;padding:10px;font-size:12px">หากพิมพ์ต่อหลังจากกระดาษหมด ให้บันทึกแพ็คใบที่ออกแล้ว และจัดการคิว PackCheck เก่าที่ค้างก่อนส่งชุดใหม่</div><label style="display:flex;align-items:flex-start;gap:8px;margin:12px 0;font-size:13px"><input type="checkbox" id="unpacked-confirm" style="width:20px;height:20px;flex-shrink:0;margin:0">ยืนยันพิมพ์ซ้ำเฉพาะรายการที่เลือก และจัดการคิวเก่าที่ค้างแล้ว</label><div id="unpacked-status" role="status" style="font-size:13px;margin:8px 0;white-space:pre-wrap"></div><button class="btn" type="button" id="unpacked-print" disabled>ส่งพิมพ์ 0 รายการเข้า 9920 UW</button></section>`;
+    const dialog={element,date,rows,filter:'pending',query:'',selected:new Set(),busy:false,trigger:document.activeElement,overflow:document.body.style.overflow};State.unpackedReprintDialog=dialog;
     document.body.append(element);document.body.style.overflow='hidden';
-    const button=element.querySelector('#unpacked-print'),confirmation=element.querySelector('#unpacked-confirm'),status=element.querySelector('#unpacked-status');
-    const chosen=()=>new Set([...element.querySelectorAll('[data-reprint-order]:checked')].map(e=>e.dataset.reprintOrder));
-    const update=()=>{const count=chosen().size;button.disabled=dialog.busy||!confirmation.checked||!count;button.textContent=dialog.busy?'กำลังตรวจและส่งพิมพ์...':`ส่งพิมพ์ ${count} รายการเข้า 9920 UW`;};
-    element.addEventListener('change',update);element.querySelector('#unpacked-close').onclick=closeUnpackedReprint;
+    const list=element.querySelector('#unpacked-list'),button=element.querySelector('#unpacked-print'),ack=element.querySelector('#unpacked-confirm'),status=element.querySelector('#unpacked-status'),master=element.querySelector('#manual-reprint-select-all');
+    const filtered=()=>rows.filter(row=>(dialog.filter==='all'||(dialog.filter==='packed')===reprintPacked(row))&&(!dialog.query||[row.orderId,row.tracking,row.customer,...(row.originalOrderIds||[])].filter(Boolean).join(' ').toLowerCase().includes(dialog.query)));
+    function update(){
+      const visible=filtered(),selected=rows.filter(o=>dialog.selected.has(o.orderId)),packed=selected.filter(reprintPacked).length,count=selected.length;
+      const selectedVisible=visible.filter(o=>dialog.selected.has(o.orderId)).length;
+      element.querySelectorAll('input,button').forEach(control=>{control.disabled=dialog.busy;});
+      master.checked=visible.length>0&&selectedVisible===visible.length;master.indeterminate=selectedVisible>0&&selectedVisible<visible.length;master.disabled=dialog.busy||!visible.length;
+      element.querySelector('#manual-reprint-visible-count').textContent='เลือกทั้งหมดที่แสดง ('+visible.length+')';
+      element.querySelector('#manual-reprint-summary').textContent='เลือกแล้ว '+count+' รายการ · ยังไม่ครบ '+(count-packed)+' · แพ็คครบแล้ว '+packed+(packed?' — รายการแพ็คครบจะถูกพิมพ์ซ้ำด้วย':'');
+      element.querySelector('#manual-reprint-clear').disabled=dialog.busy||!count;
+      const totals={all:rows.length,pending:rows.filter(o=>!reprintPacked(o)).length,packed:rows.filter(reprintPacked).length},labels={all:'ทั้งหมด',pending:'ยังแพ็คไม่ครบ',packed:'แพ็คครบแล้ว'};
+      element.querySelectorAll('[data-reprint-filter]').forEach(tab=>{const value=tab.dataset.reprintFilter,active=value===dialog.filter;tab.textContent=labels[value]+' ('+totals[value]+')';tab.setAttribute('aria-pressed',String(active));tab.style.background=active?'var(--accent,#6744df)':'';tab.style.color=active?'#fff':'';});
+      button.disabled=dialog.busy||!ack.checked||!count;button.textContent=dialog.busy?'กำลังตรวจและส่งพิมพ์...':`ส่งพิมพ์ ${count} รายการเข้า 9920 UW`;
+    }
+    function renderList(){
+      list.replaceChildren();const visible=filtered();
+      if(!visible.length){const empty=document.createElement('div');empty.className='muted';empty.style.padding='20px 4px';empty.textContent='ไม่มีรายการในตัวกรองนี้';list.append(empty);}
+      for(const row of visible){
+        const item=document.createElement('label');item.style.cssText='display:flex;gap:10px;align-items:flex-start;padding:12px 4px;border-bottom:1px solid var(--border)';
+        const required=row.items.reduce((s,i)=>s+Number(i.qtyRequired||0),0),scanned=row.items.reduce((s,i)=>s+Math.min(Number(i.qtyScanned||0),Number(i.qtyRequired||0)),0),packed=reprintPacked(row);
+        item.innerHTML=`<input type="checkbox" data-reprint-order="${esc(row.orderId)}" ${dialog.selected.has(row.orderId)?'checked':''} style="width:20px;height:20px;margin:1px 0;flex-shrink:0"><span style="overflow-wrap:anywhere;font-size:13px;flex:1"><strong>${esc(row.orderId)}</strong><br><span class="muted">${esc(row.tracking||'ไม่มีเลขพัสดุ')} · แพ็ค ${scanned}/${required} ชิ้น</span></span><span style="font-size:11px;white-space:nowrap;color:${packed?'var(--success,#128971)':'var(--warn,#d98200)'}">${packed?'แพ็คครบ':scanned?'กำลังแพ็ค':'ยังไม่แพ็ค'}</span>`;
+        item.querySelector('input').onchange=e=>{if(e.target.checked)dialog.selected.add(row.orderId);else dialog.selected.delete(row.orderId);update();};list.append(item);
+      }
+      update();
+    }
+    const clear=()=>{dialog.selected.clear();ack.checked=false;status.textContent='';};
+    element.querySelectorAll('[data-reprint-filter]').forEach(tab=>tab.onclick=()=>{if(dialog.busy)return;dialog.filter=tab.dataset.reprintFilter;clear();renderList();});
+    element.querySelector('#manual-reprint-search').oninput=e=>{if(dialog.busy)return;dialog.query=e.target.value.trim().toLowerCase();clear();renderList();};
+    master.onchange=()=>{const checked=master.checked;filtered().forEach(row=>{if(checked)dialog.selected.add(row.orderId);else dialog.selected.delete(row.orderId);});renderList();};
+    element.querySelector('#manual-reprint-clear').onclick=()=>{clear();renderList();};ack.onchange=update;
+    element.querySelector('#unpacked-close').onclick=closeUnpackedReprint;
     element.addEventListener('pointerdown',e=>{if(e.target===element)closeUnpackedReprint();});
     element.addEventListener('keydown',e=>{
       if(e.key==='Escape'){e.preventDefault();closeUnpackedReprint();}
-      if(e.key==='Tab'){const buttons=[...element.querySelectorAll('button:not(:disabled),input:not(:disabled)')],first=buttons[0],last=buttons.at(-1);if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus();}}
+      if(e.key==='Tab'){const controls=[...element.querySelectorAll('button:not(:disabled),input:not(:disabled)')],first=controls[0],last=controls.at(-1);if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus();}}
     });
     button.onclick=async()=>{
-      if(!confirmation.checked||dialog.busy)return;
-      const selected=chosen(),planned=rows.filter(o=>selected.has(o.orderId));
-      if(!planned.length)return;
-      dialog.busy=true;update();
-      const started=Date.now();let phase='ตรวจคิวและตรวจสถานะออเดอร์ล่าสุด...';
-      const paint=()=>{if(element.isConnected)status.textContent=phase+'\nใช้เวลา '+Math.floor((Date.now()-started)/60000)+' นาที '+Math.floor(((Date.now()-started)/1000)%60)+' วินาที';};
-      const progress=message=>{phase=message;paint();};
-      paint();const tick=setInterval(paint,1000);
-      try{const result=await performUnpackedReprint(date,planned,progress);dialog.busy=false;closeUnpackedReprint();toast(`ส่งพิมพ์ ${result.count} รายการ (${result.labels} พัสดุ) แล้ว${result.duplicatesRemoved ? " · ตัดหน้าซ้ำ "+result.duplicatesRemoved+" หน้า" : ""} — ผลแพ็คและผลตรวจเดิมคงเดิม`);}
-      catch(error){status.textContent='❌ '+error.message;dialog.busy=false;update();}
-      finally{clearInterval(tick);}
+      if(dialog.busy||!ack.checked||!dialog.selected.size)return;
+      const planned=rows.filter(o=>dialog.selected.has(o.orderId));dialog.busy=true;update();
+      const started=Date.now();let phase='ตรวจคิวและรายการที่เลือก...';const paint=()=>{if(element.isConnected)status.textContent=phase+'\nใช้เวลา '+Math.floor((Date.now()-started)/60000)+' นาที '+Math.floor(((Date.now()-started)/1000)%60)+' วินาที';};
+      const progress=message=>{phase=message;paint();};paint();const timer=setInterval(paint,1000);
+      try{
+        const result=await performUnpackedReprint(date,planned,progress,{allowPacked:true,filter:dialog.filter});
+        dialog.busy=false;closeUnpackedReprint();toast(`ส่งพิมพ์ใหม่ ${result.count} รายการ (${result.labels} พัสดุ) แล้ว — ผลแพ็คและผลตรวจเดิมคงเดิม`);
+      }catch(error){status.textContent='❌ '+error.message;dialog.busy=false;update();}
+      finally{clearInterval(timer);}
     };
-    update();element.querySelector('#unpacked-close').focus({preventScroll:true});
+    renderList();element.querySelector('#unpacked-close').focus({preventScroll:true});
   }catch(error){toast('❌ '+error.message);}
 }
 
