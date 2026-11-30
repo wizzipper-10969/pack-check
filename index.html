@@ -3535,7 +3535,6 @@ function wireVerifyList(){
 
 let verifyPopupTimer = null;
 function showVerifyPopup(order, kind){
-  stopCamera().catch(()=>{});
   const el = document.getElementById('verify-popup');
   if(!el) return;
   const itemLines = order.items.map(it =>
@@ -3943,6 +3942,43 @@ async function startCameraNative(onDecode){
 // render() เขียน main.innerHTML ใหม่ทุกครั้งที่สแกนสำเร็จ ซึ่งเคยทำให้กล้องถูกทำลายแล้วต้องเปิดใหม่
 // (บน iOS ช้า 1–2 วินาที) — ถอด #cam-wrap ที่กล้องกำลังเล่นอยู่ออกก่อน แล้วใส่กลับเข้าไปในหน้าใหม่
 // ใน task เดียวกัน (วิดีโอจึงไม่ถูกหยุด)
+function detachInlineCamera(){
+  const cam = State.nativeCam;
+  const wrap = document.getElementById('cam-wrap');
+  if(cam && cam.running && wrap && wrap.contains(cam.video) && wrap.parentNode){
+    wrap.parentNode.removeChild(wrap);
+    return wrap;
+  }
+  return null;
+}
+function reattachInlineCamera(kept){
+  if(!kept) return;
+  const nw = document.getElementById('cam-wrap');
+  if(!nw){
+    // หน้าใหม่ไม่มีช่องกล้อง — ปิดกล้องให้เรียบร้อยแทนปล่อยค้าง
+    stopCamera();
+    return;
+  }
+  nw.replaceWith(kept);
+  ['cam-toggle','order-cam-toggle','verify-cam-toggle'].forEach(id => {
+    const b = document.getElementById(id);
+    if(b) b.textContent = '⏹ ปิดกล้อง';
+  });
+  const v = State.nativeCam && State.nativeCam.video;
+  if(v && v.paused){ try{ v.play(); }catch(e){} }
+}
+
+async function startInlineCamera(onDecode){
+  onDecode = onDecode || handleScan;
+  if(typeof BarcodeDetector !== 'undefined'){
+    const r = await startCameraNative(onDecode);
+    if(r === true) return true;
+    if(r === 'denied') return false;
+    // r === false → ใช้ไม่ได้ ถอยไปใช้ html5-qrcode เดิมด้านล่าง
+  }
+  return startCameraLegacy(onDecode);
+}
+
 // Keep the live scanner outside #main so scanning can redraw the order safely.
 let scannerPopup=null,scannerOpening=false,scannerStopping=null;
 function scannerButtonsIdle(){
@@ -3988,9 +4024,11 @@ function showScannerPopup(){
   document.body.append(overlay);document.body.style.overflow='hidden';document.body.classList.add('pc-scanner-open');app?.setAttribute('inert','');
   overlay.querySelector('.pc-scanner-close').focus({preventScroll:true});return session;
 }
-function detachLiveCamera(){return scannerPopup&&!scannerPopup.closed?scannerPopup.wrap:null;}
+function detachLiveCamera(){return scannerPopup&&!scannerPopup.closed?scannerPopup.wrap:detachInlineCamera();}
 function reattachLiveCamera(kept){
-  const session=scannerPopup;if(!kept||!session||session.closed)return;
+  const session=scannerPopup;
+  if(!session||session.closed){reattachInlineCamera(kept);return;}
+  if(!kept)return;
   const replacement=document.querySelector('#main #cam-wrap');
   if(!replacement){stopCamera().catch(()=>{});return;}
   const slot=document.createElement('span');slot.hidden=true;slot.dataset.scannerSlot='';replacement.replaceWith(slot);session.slot=slot;
@@ -3998,6 +4036,7 @@ function reattachLiveCamera(kept){
 }
 async function startCamera(onDecode){
   if(scannerOpening||scannerStopping||scannerPopup){toast('กล้องกำลังทำงาน กรุณารอสักครู่');return false;}
+  if(State.view!=='staff')return startInlineCamera(onDecode);
   onDecode=onDecode||handleScan;
   const session=showScannerPopup();if(!session)return false;
   scannerPopup=session;scannerOpening=true;
