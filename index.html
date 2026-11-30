@@ -817,6 +817,10 @@
 }
 
 </style>
+<style id="pc-photo-status">
+.pc-photo-badge{display:inline-flex;align-items:center;gap:4px;border-radius:8px;padding:4px 7px;font-size:11px;line-height:1.35;font-weight:700;margin-top:6px}.pc-photo-badge.is-sent{color:#08745a;background:#dbf6eb}.pc-photo-badge.is-missing{color:#7a7088;background:#eee9f4}.pc-photo-badge.is-missing-packed{color:#b3450d;background:#fff0dc;border:1px solid #ffd4a0}.order-item.pc-photo-needed{box-shadow:inset 3px 0 #f59a38}.pc-photo-panel{padding:14px;border:1px solid var(--border,#e6def5);border-radius:19px;background:var(--surface,#faf8ff);margin-bottom:14px}.pc-photo-panel-head{display:flex;gap:10px;justify-content:space-between;flex-wrap:wrap;align-items:center;font-size:13px;margin-bottom:10px}.pc-photo-panel-head .muted{font-size:11px}.pc-photo-filter-row{display:flex;gap:7px;flex-wrap:wrap}.pc-photo-filter{font:inherit;font-size:12px;font-weight:600;border:1px solid #e5dcf4;border-radius:12px;background:#fff;color:#6c568a;padding:9px 11px;min-height:42px;cursor:pointer;touch-action:manipulation}.pc-photo-filter b{display:inline-block;min-width:20px;padding:1px 5px;margin-left:3px;border-radius:7px;background:#f0eafc}.pc-photo-filter[aria-pressed=true]{background:var(--accent,#6844df);color:#fff;border-color:var(--accent,#6844df)}.pc-photo-filter[aria-pressed=true] b{background:#ffffff26}.pc-photo-filter:focus-visible{outline:2px solid #a68be8;outline-offset:2px}@media(max-width:559px){.pc-photo-filter{flex:1 1 calc(50% - 7px);font-size:11px;padding:9px 5px}.pc-photo-panel{padding:12px}}@media print{.pc-photo-panel{display:none}}
+
+</style>
 </head>
 <body>
 <div id="app">
@@ -1402,6 +1406,7 @@ document.getElementById('staff-modal-skip').onclick = closeStaffModal;
 // the screen back to the label-scan list once the modal is done; autoClose=false is the
 // manual "📷 ถ่ายรูปกล่อง" button on an already-open order, which just re-renders in place
 function openBoxPhotoModal(order, autoClose){
+  State.pendingBoxPhotoDate=State.date;
   State.pendingCloseOrder = order;
   State.boxPhotoAutoClose = !!autoClose;
   const existing = State.boxPhotoCache[State.date+':'+order.orderId] || null;
@@ -1421,6 +1426,7 @@ async function afterBoxPhotoModalClose(){
   const autoClose = State.boxPhotoAutoClose;
   closeBoxPhotoModal();
   State.pendingCloseOrder = null;
+  State.pendingBoxPhotoDate = null;
   State.pendingBoxPhotoDataUrl = null;
   if(autoClose){
     await stopCamera();
@@ -1434,21 +1440,76 @@ async function afterBoxPhotoModalClose(){
     render();
   }
 }
-async function confirmBoxPhoto(){
-  const o = State.pendingCloseOrder;
-  if(!o){ await afterBoxPhotoModalClose(); return; }
-  if(State.pendingBoxPhotoDataUrl){
-    const btn = document.getElementById('bp-confirm');
-    btn.disabled = true;
-    btn.textContent = 'กำลังบันทึก...';
-    await sSetWithRetry(boxPhotoKey(State.date, o.orderId), State.pendingBoxPhotoDataUrl, true);
-    o.boxPhotoAt = Date.now();
-    o.boxPhotoBy = State.staffName || 'ไม่ระบุชื่อ';
-    await saveOrder(State.date, o);
-    State.boxPhotoCache[State.date+':'+o.orderId] = State.pendingBoxPhotoDataUrl;
-  }
-  await afterBoxPhotoModalClose();
+// Photo evidence status v1
+function hasSavedBoxPhoto(order){return Number.isFinite(Number(order?.boxPhotoAt))&&Number(order.boxPhotoAt)>0;}
+function boxPhotoBadgeHtml(order){
+  if(order.cancelled)return '<div data-photo-evidence></div>';
+  const sent=hasSavedBoxPhoto(order),missingPacked=!sent&&orderStatus(order)==='done';
+  const title=sent?'บันทึกรูปเมื่อ '+new Date(Number(order.boxPhotoAt)).toLocaleString('th-TH')+(order.boxPhotoBy?' โดย '+order.boxPhotoBy:''):'ไม่พบสถานะบันทึกรูปกล่อง หากเป็นรูปเก่าให้เปิดออเดอร์เพื่อตรวจสอบ';
+  return `<div data-photo-evidence><span class="pc-photo-badge ${sent?'is-sent':missingPacked?'is-missing-packed':'is-missing'}" title="${esc(title)}">${sent?'📷 ส่งรูปแล้ว':'📷 ยังไม่ส่งรูป'}</span></div>`;
 }
+function applyBoxPhotoReceipt(date,orderId,metadata){
+  if(State.date===date){
+    for(const order of [...(State.orders||[]),...(State.verifyOrders||[]),State.currentOrder,State.currentVerifyOrder,State.pendingCloseOrder].filter(Boolean)){
+      if(order.orderId===orderId){order.boxPhotoAt=metadata.boxPhotoAt||null;order.boxPhotoBy=metadata.boxPhotoBy||null;}
+    }
+  }
+  if(typeof orderLive!=='undefined'&&orderLive.date===date){
+    const key=sanitizeDocId(orderKey(date,orderId)),raw=orderLive.docs.get(key);
+    if(raw){try{const current=JSON.parse(raw);current.boxPhotoAt=metadata.boxPhotoAt||null;current.boxPhotoBy=metadata.boxPhotoBy||null;orderLive.docs.set(key,JSON.stringify(current));}catch(e){}}
+  }
+}
+function photoSnapshotChanges(date,changes){
+  for(const change of changes){
+    if(change.type==='removed')continue;
+    try{const order=JSON.parse(change.doc.data().value);applyBoxPhotoReceipt(date,order.orderId,order);}catch(e){}
+  }
+  if(State.date===date&&typeof refreshPhotoStatusOnScreen==='function')refreshPhotoStatusOnScreen();
+}
+async function commitBoxPhotoEvidence(date,orderId,dataUrl){
+  if(!backendReady)throw new Error('ฐานข้อมูลยังไม่พร้อม จึงยังไม่บันทึกว่าส่งรูปแล้ว');
+  if(typeof dataUrl!=='string'||!dataUrl.startsWith('data:image/'))throw new Error('ไม่พบรูปที่พร้อมบันทึก กรุณาถ่ายใหม่');
+  const orderRef=db.collection('packcheck').doc(sanitizeDocId(orderKey(date,orderId)));
+  const photoRef=db.collection('packcheck').doc(sanitizeDocId(boxPhotoKey(date,orderId)));
+  const saved=await db.runTransaction(async transaction=>{
+    const snapshot=await transaction.get(orderRef);
+    if(!snapshot.exists)throw new Error('ออเดอร์นี้ถูกย้ายหรือไม่พบแล้ว กรุณาเปิดออเดอร์อีกครั้ง');
+    const current=JSON.parse(snapshot.data().value),now=Date.now();
+    const next={...current,boxPhotoAt:now,boxPhotoBy:State.staffName||'ไม่ระบุชื่อ',updatedAt:now};
+    transaction.set(photoRef,{value:dataUrl,updatedAt:now});
+    transaction.set(orderRef,{value:JSON.stringify(next),updatedAt:now});
+    return next;
+  });
+  State.boxPhotoCache[date+':'+orderId]=dataUrl;
+  applyBoxPhotoReceipt(date,orderId,saved);
+  await idbSet(boxPhotoKey(date,orderId),dataUrl);
+  return saved;
+}
+async function repairBoxPhotoReceipt(date,orderId){
+  const orderRef=db.collection('packcheck').doc(sanitizeDocId(orderKey(date,orderId))),photoRef=db.collection('packcheck').doc(sanitizeDocId(boxPhotoKey(date,orderId)));
+  const saved=await db.runTransaction(async transaction=>{
+    const [orderDoc,photoDoc]=await Promise.all([transaction.get(orderRef),transaction.get(photoRef)]);
+    if(!orderDoc.exists||!photoDoc.exists||!photoDoc.data().value)throw new Error('ยังไม่พบรูปที่บันทึกบนฐานข้อมูล กรุณาถ่ายและบันทึกใหม่');
+    const current=JSON.parse(orderDoc.data().value);
+    if(hasSavedBoxPhoto(current))return current;
+    const next={...current,boxPhotoAt:Number(photoDoc.data().updatedAt)||Date.now(),boxPhotoBy:current.boxPhotoBy||'ไม่ระบุชื่อ',updatedAt:Date.now()};
+    transaction.set(orderRef,{value:JSON.stringify(next),updatedAt:next.updatedAt});return next;
+  });
+  applyBoxPhotoReceipt(date,orderId,saved);return saved;
+}
+async function confirmBoxPhoto(){
+  if(State.boxPhotoSaving)return;
+  const order=State.pendingCloseOrder;if(!order){await afterBoxPhotoModalClose();return;}
+  const date=State.pendingBoxPhotoDate||State.date,button=document.getElementById('bp-confirm'),oldText=button.textContent;
+  State.boxPhotoSaving=true;button.disabled=true;button.textContent='กำลังบันทึกรูป...';
+  try{
+    if(State.pendingBoxPhotoDataUrl)await commitBoxPhotoEvidence(date,order.orderId,State.pendingBoxPhotoDataUrl);
+    else if(!hasSavedBoxPhoto(order))await repairBoxPhotoReceipt(date,order.orderId);
+    await afterBoxPhotoModalClose();
+  }catch(error){toast('❌ บันทึกรูปไม่สำเร็จ: '+error.message+' — ยังไม่ปิดหน้าถ่ายรูป กรุณาลองบันทึกอีกครั้ง');}
+  finally{State.boxPhotoSaving=false;button.disabled=false;button.textContent=oldText;}
+}
+
 document.getElementById('bp-take-btn').onclick = () => document.getElementById('bp-file-input').click();
 document.getElementById('bp-file-input').onchange = async (e) => {
   const file = e.target.files[0];
@@ -1771,6 +1832,7 @@ function watchOrders(date){
           if(ch.type === 'removed') docs.delete(ch.doc.id);
           else docs.set(ch.doc.id, ch.doc.data().value);
         });
+        photoSnapshotChanges(date,snap.docChanges());
         if(first){ first = false; resolve(); }
       }, err => {
         console.error('order listener failed', err);
@@ -1907,7 +1969,11 @@ function boxPhotoKey(date, orderId){ return 'boxphoto:'+date+':'+sanitizeKeyPart
 
 async function getBoxPhotoForOrder(date, orderId){
   const ck = date+':'+orderId;
-  if(ck in State.boxPhotoCache) return State.boxPhotoCache[ck];
+  if(ck in State.boxPhotoCache){
+    const known=State.date===date?[...(State.orders||[]),...(State.verifyOrders||[]),State.currentOrder].filter(Boolean).find(o=>o.orderId===orderId&&hasSavedBoxPhoto(o)):null;
+    if(State.boxPhotoCache[ck]||!known)return State.boxPhotoCache[ck];
+    delete State.boxPhotoCache[ck];await idbDel(boxPhotoKey(date,orderId));
+  }
   const v = await sGetWithRetry(boxPhotoKey(date, orderId), true);
   State.boxPhotoCache[ck] = v || null;
   return State.boxPhotoCache[ck];
@@ -2178,6 +2244,7 @@ function renderStaffList(){
           ${o.tracking ? `<div class="mono muted" style="font-size:11px;margin-top:1px">📦 ${esc(o.tracking)}</div>` : ''}
           ${Array.isArray(o.originalOrderIds) ? `<div class="muted" style="font-size:11px;margin-top:1px">🔗 รวม ${o.originalOrderIds.length} ออเดอร์</div>` : ''}
           ${orderInfoLine(o,11,1)}
+          ${boxPhotoBadgeHtml(o)}
         </div>
         <div style="text-align:right">
           <div class="progtext">${prog.scanned}/${prog.total} ชิ้น</div>
@@ -2633,9 +2700,10 @@ async function openOrder(orderId){
     });
     // 3) รูปกล่อง
     const hadBox = (State.date+':'+orderId) in State.boxPhotoCache;
-    const savedBoxPhoto = await getBoxPhotoForOrder(State.date, orderId);
-    if(savedBoxPhoto && State.currentOrder && !State.currentOrder.boxPhotoAt){
-      State.currentOrder.boxPhotoAt = Date.now();
+    const boxPhotoDate=State.date;
+    const savedBoxPhoto = await getBoxPhotoForOrder(boxPhotoDate, orderId);
+    if(savedBoxPhoto && State.date===boxPhotoDate && State.currentOrder?.orderId===orderId && !State.currentOrder.boxPhotoAt){
+      await repairBoxPhotoReceipt(boxPhotoDate,orderId);
     }
     if(savedBoxPhoto && !hadBox) changed = true;
     if(changed && stillHere()) render();
@@ -3324,6 +3392,7 @@ function renderVerifyList(){
           ${liveBadgeHtml(o,true)}
           ${o.tracking ? `<div class="mono muted" style="font-size:11px;margin-top:1px">📦 ${esc(o.tracking)}</div>` : ''}
           ${orderInfoLine(o,11,1)}
+          ${boxPhotoBadgeHtml(o)}
           ${o.packedBy ? `<div class="muted" style="font-size:11px;margin-top:1px">👤 แพ็คโดย ${esc(o.packedBy)}</div>` : ''}
         </div>
         <div style="text-align:right">
@@ -8314,6 +8383,59 @@ loadAutoBotConfig();
   update();requestAnimationFrame(()=>{update();requestAnimationFrame(()=>nav.classList.remove('pc-nav-initial'));});
   document.fonts?.ready.then(update);
 })();
+
+</script>
+<script>
+State.boxPhotoFilters={staff:'all',verify:'all'};
+function photoFilterRows(scope){return (scope==='verify'?State.verifyOrders.filter(o=>orderStatus(o)==='done'):State.orders).filter(o=>!o.cancelled);}
+function photoStatusMatches(order,filter){
+  if(filter==='all')return true;
+  if(order.cancelled)return false;
+  const sent=hasSavedBoxPhoto(order);
+  return filter==='sent'?sent:filter==='packed-missing'?!sent&&orderStatus(order)==='done':!sent;
+}
+function photoStatusPanel(scope){
+  const rows=photoFilterRows(scope),sent=rows.filter(hasSavedBoxPhoto).length,missing=rows.length-sent,packedMissing=rows.filter(o=>!hasSavedBoxPhoto(o)&&orderStatus(o)==='done').length;
+  const counts={all:rows.length,sent,missing,'packed-missing':packedMissing},labels={all:'รูปทั้งหมด',sent:'ส่งรูปแล้ว',missing:'ยังไม่ส่งรูป','packed-missing':'แพ็คครบแต่ขาดรูป'};
+  return `<div class="pc-photo-panel" data-photo-panel="${scope}"><div class="pc-photo-panel-head"><strong>📸 รูปกล่องก่อนส่ง</strong><span class="muted">ไม่รวมออเดอร์ยกเลิก</span></div><div class="pc-photo-filter-row" role="group" aria-label="กรองตามรูปกล่อง">${Object.keys(labels).map(filter=>`<button type="button" data-photo-filter="${filter}" aria-pressed="${State.boxPhotoFilters[scope]===filter}" class="pc-photo-filter">${labels[filter]} <b data-photo-count="${filter}">${counts[filter]}</b></button>`).join('')}</div></div>`;
+}
+function refreshPhotoStatusOnScreen(){
+  const scope=State.view==='verify'&&State.verifySub!=='detail'?'verify':State.view==='staff'&&State.staffSub!=='detail'?'staff':null;
+  if(!scope)return;
+  const root=document.getElementById('main'),panel=root?.querySelector('[data-photo-panel]');if(!panel)return;
+  const source=scope==='verify'?State.verifyOrders:State.orders,byId=new Map(source.map(o=>[o.orderId,o]));
+  let visible=0,cards=0;
+  root.querySelectorAll('#order-list .order-item').forEach(card=>{
+    const order=byId.get(card.dataset.id);if(!order)return;cards++;
+    const slot=card.querySelector('[data-photo-evidence]');if(slot)slot.outerHTML=boxPhotoBadgeHtml(order);
+    const packedMissing=!order.cancelled&&!hasSavedBoxPhoto(order)&&orderStatus(order)==='done';card.classList.toggle('pc-photo-needed',packedMissing);
+    let show=photoStatusMatches(order,State.boxPhotoFilters[scope]);
+    if(scope==='staff'){
+      const status=orderStatus(order),issues=!!order.issueTags?.length;
+      if(State.issueFilter==='issues'&&!issues)show=false;
+      if(State.issueFilter==='pending'&&(status==='done'||status==='cancelled'))show=false;
+      if(State.issueFilter==='done'&&status!=='done')show=false;
+    }
+    card.style.display=show?'':'none';if(show)visible++;
+  });
+  const rows=photoFilterRows(scope),counts={all:rows.length,sent:rows.filter(hasSavedBoxPhoto).length,missing:rows.filter(o=>!hasSavedBoxPhoto(o)).length,'packed-missing':rows.filter(o=>!hasSavedBoxPhoto(o)&&orderStatus(o)==='done').length};
+  panel.querySelectorAll('[data-photo-filter]').forEach(button=>{const filter=button.dataset.photoFilter;button.setAttribute('aria-pressed',String(filter===State.boxPhotoFilters[scope]));button.querySelector('[data-photo-count]').textContent=counts[filter];});
+  root.querySelector('[data-photo-empty]')?.remove();
+  if(cards&&!visible){const empty=document.createElement('div');empty.className='empty';empty.dataset.photoEmpty='';empty.textContent='ไม่มีออเดอร์ตรงกับตัวกรองและคำค้นนี้';root.querySelector('#order-list')?.append(empty);}
+}
+function wirePhotoStatusFilters(scope){
+  const panel=document.querySelector('#main [data-photo-panel]');if(!panel)return;
+  panel.querySelectorAll('[data-photo-filter]').forEach(button=>button.onclick=()=>{State.boxPhotoFilters[scope]=button.dataset.photoFilter;refreshPhotoStatusOnScreen();});
+  refreshPhotoStatusOnScreen();
+}
+const photoPreviousStaffRender=renderStaffList;
+renderStaffList=function(){return photoPreviousStaffRender().replace('<input type="text" id="search-box"',photoStatusPanel('staff')+'<input type="text" id="search-box"');};
+const photoPreviousStaffWire=wireStaffList;
+wireStaffList=function(){photoPreviousStaffWire();wirePhotoStatusFilters('staff');};
+const photoPreviousVerifyRender=renderVerifyList;
+renderVerifyList=function(){return photoPreviousVerifyRender().replace('<input type="text" id="search-box"',photoStatusPanel('verify')+'<input type="text" id="search-box"');};
+const photoPreviousVerifyWire=wireVerifyList;
+wireVerifyList=function(){photoPreviousVerifyWire();wirePhotoStatusFilters('verify');};
 
 </script>
 </body>
