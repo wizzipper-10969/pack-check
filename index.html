@@ -821,6 +821,22 @@
 .pc-photo-badge{display:inline-flex;align-items:center;gap:4px;border-radius:8px;padding:4px 7px;font-size:11px;line-height:1.35;font-weight:700;margin-top:6px}.pc-photo-badge.is-sent{color:#08745a;background:#dbf6eb}.pc-photo-badge.is-missing{color:#7a7088;background:#eee9f4}.pc-photo-badge.is-missing-packed{color:#b3450d;background:#fff0dc;border:1px solid #ffd4a0}.order-item.pc-photo-needed{box-shadow:inset 3px 0 #f59a38}.pc-photo-panel{padding:14px;border:1px solid var(--border,#e6def5);border-radius:19px;background:var(--surface,#faf8ff);margin-bottom:14px}.pc-photo-panel-head{display:flex;gap:10px;justify-content:space-between;flex-wrap:wrap;align-items:center;font-size:13px;margin-bottom:10px}.pc-photo-panel-head .muted{font-size:11px}.pc-photo-filter-row{display:flex;gap:7px;flex-wrap:wrap}.pc-photo-filter{font:inherit;font-size:12px;font-weight:600;border:1px solid #e5dcf4;border-radius:12px;background:#fff;color:#6c568a;padding:9px 11px;min-height:42px;cursor:pointer;touch-action:manipulation}.pc-photo-filter b{display:inline-block;min-width:20px;padding:1px 5px;margin-left:3px;border-radius:7px;background:#f0eafc}.pc-photo-filter[aria-pressed=true]{background:var(--accent,#6844df);color:#fff;border-color:var(--accent,#6844df)}.pc-photo-filter[aria-pressed=true] b{background:#ffffff26}.pc-photo-filter:focus-visible{outline:2px solid #a68be8;outline-offset:2px}@media(max-width:559px){.pc-photo-filter{flex:1 1 calc(50% - 7px);font-size:11px;padding:9px 5px}.pc-photo-panel{padding:12px}}@media print{.pc-photo-panel{display:none}}
 
 </style>
+<style id="pc-desktop-full-width">
+/* Desktop fills the available application window; mobile keeps its own layout. */
+@media screen and (min-width:900px){
+  body{padding:0;}
+  #app{
+    width:100%;
+    max-width:none;
+    margin:0;
+    min-height:100vh;
+    min-height:100dvh;
+    border-radius:0;
+    box-shadow:none;
+  }
+}
+
+</style>
 </head>
 <body>
 <div id="app">
