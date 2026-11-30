@@ -7245,19 +7245,32 @@ function labelPackageIds(order){
   ].filter(Boolean).map(String))];
 }
 
+// Print preparation progress v1
+async function labelFetchData(url,options={},format='json',timeoutMs=60000){
+  const controller=new AbortController();
+  const timer=setTimeout(()=>controller.abort(),timeoutMs);
+  try{
+    const response=await fetch(url,{...options,signal:controller.signal});
+    const data=format==='bytes'?await response.arrayBuffer():await response.json();
+    return {response,data};
+  }catch(error){
+    if(error.name==='AbortError')throw new Error('รอข้อมูลจาก TikTok เกิน '+Math.round(timeoutMs/1000)+' วินาที จึงหยุดเตรียมใบปะหน้า กรุณาลองใหม่ภายหลัง');
+    throw error;
+  }finally{clearTimeout(timer);}
+}
+
 async function labelWorkerRequest(packages){
-  const response = await fetch(`${TIKTOK_WORKER_URL}/api/batch-ship-and-label`, {
+  const {response,data:result} = await labelFetchData(`${TIKTOK_WORKER_URL}/api/batch-ship-and-label`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ packages })
   });
-  const result = await response.json();
   if(!response.ok || (result.code !== undefined && result.code !== 0) || !Array.isArray(result.results)){
     throw new Error(result.message || result.error || `ดึงใบปะหน้าไม่สำเร็จ (HTTP ${response.status})`);
   }
   return result.results;
 }
 
-async function prepareLabelFiles(orders){
+async function prepareLabelFiles(orders,onProgress=()=>{}){
   if(typeof PDFLib === 'undefined') throw new Error('โหลดเครื่องมือ PDF ไม่สำเร็จ กรุณารีเฟรชหน้าเว็บ');
   const packages = new Map();
   for(const order of orders){
@@ -7277,6 +7290,7 @@ async function prepareLabelFiles(orders){
     if(attempt) await sleep(2000);
     for(let i = 0; i < pending.length; i += 10){
       const chunk = pending.slice(i, i + 10).map(p => ({ ...p, need_ship: attempt ? false : p.need_ship }));
+      onProgress('ขอใบปะหน้าจาก TikTok: ชุด '+(Math.floor(i/10)+1)+'/'+Math.ceil(pending.length/10)+' (รอบ '+(attempt+1)+')');
       for(const result of await labelWorkerRequest(chunk)){
         const id = String(result.package_id || '');
         if(packages.has(id) && (!results.get(id)?.doc_url || result.doc_url)) results.set(id, result);
@@ -7294,9 +7308,10 @@ async function prepareLabelFiles(orders){
   const files = [];
   // Download and validate EVERY document before submitting any print job.
   for(const document of documents.values()){
-    const response = await fetch(`${TIKTOK_WORKER_URL}/api/proxy-pdf?url=${encodeURIComponent(document.url)}`);
+    onProgress('ดาวน์โหลดและเตรียมใบปะหน้า '+(files.length+1)+'/'+documents.size+' ไฟล์');
+    const {response,data:downloadedBytes} = await labelFetchData(`${TIKTOK_WORKER_URL}/api/proxy-pdf?url=${encodeURIComponent(document.url)}`,{},'bytes',45000);
     if(!response.ok) throw new Error(`ดาวน์โหลด PDF ไม่สำเร็จ (HTTP ${response.status}) — ยังไม่ส่งพิมพ์`);
-    let bytes = await response.arrayBuffer();
+    let bytes = downloadedBytes;
     const pdf = await PDFLib.PDFDocument.load(bytes);
     if(!pdf.getPageCount()) throw new Error('ไฟล์ใบปะหน้าไม่มีหน้าเอกสาร — ยังไม่ส่งพิมพ์');
     bytes = await normalizeLabelItems(pdf, bytes, orders, document.packageIds);
@@ -7325,10 +7340,11 @@ async function previewLabelFiles(files){
   setTimeout(() => URL.revokeObjectURL(url), 300000);
 }
 
-async function submitLabelFiles(files, forceReprint = false, reprintPrefix = 'packcheck_reprint_v2:'){
+async function submitLabelFiles(files, forceReprint = false, reprintPrefix = 'packcheck_reprint_v2:', onProgress = ()=>{}){
   const receipts = [];
   await ensureReceiptsLoaded(files.flatMap(f => f.packageIds || []));
   for(const file of files){
+    onProgress('ส่งเข้าเครื่องพิมพ์ '+(receipts.length+1)+'/'+files.length+' ไฟล์');
     const known = file.packageIds.map(id => State.apiSubmittedPackages?.get(String(id)));
     if(!forceReprint && known.every(Boolean)){
       receipts.push({ jobId: known[0].jobId, packageIds: file.packageIds,
@@ -7419,10 +7435,12 @@ async function checkUnpackedPrintQueue(){
   if((queue.printerStatus & (1|2|8|16|32|128|4194304))!==0)throw new Error('เครื่องพิมพ์ยังไม่พร้อม กรุณาตรวจไฟ กระดาษ ฝาเครื่อง และสถานะ Pause/Offline');
   return queue;
 }
-async function validateUnpackedPdfFiles(files,selectedIds,forbiddenIds){
+async function validateUnpackedPdfFiles(files,selectedIds,forbiddenIds,onProgress=()=>{}){
   const allowed=new Set(selectedIds.map(String)),forbidden=new Set(forbiddenIds.map(String));
   const reader=await labelReader(),seen=new Set();
+  let checked=0;
   for(const file of files){
+    onProgress('ตรวจเลขออเดอร์ใน PDF '+(++checked)+'/'+files.length+' ไฟล์');
     const data=file.bytes instanceof Uint8Array?file.bytes.slice():new Uint8Array(file.bytes.slice(0));
     const doc=await reader.getDocument({data,isEvalSupported:false}).promise;
     try{
@@ -7436,18 +7454,21 @@ async function validateUnpackedPdfFiles(files,selectedIds,forbiddenIds){
     }finally{await doc.destroy();}
   }
 }
-async function performUnpackedReprint(date,plannedRows){
+async function performUnpackedReprint(date,plannedRows,onProgress=()=>{}){
   if(State.labelPrintBusy||State.autoBotRunning)throw new Error('มีรอบพิมพ์กำลังทำงาน กรุณารอให้เสร็จก่อน');
   State.labelPrintBusy=true;
   try{
+    onProgress('ตรวจคิว 9920 UW...');
     await checkUnpackedPrintQueue();
+    onProgress('อ่านสถานะแพ็คปัจจุบัน...');
     const fresh=await readUnpackedRows(date),wanted=new Set(plannedRows.map(o=>o.orderId));
     const selectedRows=fresh.filter(o=>wanted.has(o.orderId));
     if(!selectedRows.length)throw new Error('รายการที่เลือกแพ็คครบหรือยกเลิกแล้ว ไม่ต้องส่งพิมพ์');
     if(unpackedSignature(selectedRows)!==unpackedSignature(plannedRows))throw new Error('สถานะออเดอร์เปลี่ยนแล้ว กรุณาปิดแล้วเปิดรายการตรวจสอบใหม่ก่อนพิมพ์');
     if(selectedRows.some(o=>new Set((o.shipmentRefs||[]).map(r=>r.packageId||r.tracking)).size>1))throw new Error('มีข้อมูลกลุ่มเก่าที่แยกหลายพัสดุ กรุณาแยกออเดอร์ให้ตรงกับ TikTok ก่อนพิมพ์');
     const ids=[...new Set(selectedRows.flatMap(unpackedOriginalIds))];
-    const response=await fetch(`${TIKTOK_WORKER_URL}/api/orders?status=ALL_UNSHIPPED`),json=await response.json();
+    onProgress('ดึงรายการออเดอร์ล่าสุดจาก TikTok...');
+    const {response,data:json}=await labelFetchData(`${TIKTOK_WORKER_URL}/api/orders?status=ALL_UNSHIPPED`,{},'json',90000);
     if(!response.ok||(json.code!==undefined&&json.code!==0)||!Array.isArray(json.data?.orders))throw new Error(json.message||json.error||'ดึงข้อมูล TikTok ไม่สำเร็จ');
     const byId=new Map(json.data.orders.map(o=>[String(o.id||o.order_id),o]));
     const missing=ids.filter(id=>!byId.has(id));if(missing.length)throw new Error('TikTok ไม่พบออเดอร์รอส่ง: '+missing.join(', ')+' — ยังไม่ส่งพิมพ์');
@@ -7457,16 +7478,18 @@ async function performUnpackedReprint(date,plannedRows){
       const packages=new Set(unpackedOriginalIds(row).flatMap(id=>labelPackageIds(byId.get(id))));
       if(row.packageId&&!packages.has(String(row.packageId)))throw new Error('พัสดุของออเดอร์ '+row.orderId+' เปลี่ยนแล้ว กรุณาซิงก์ข้อมูลก่อนพิมพ์');
     }
-    const batch=await prepareLabelFiles(orders);
+    const batch=await prepareLabelFiles(orders,onProgress);
     // Do not let a batch PDF include a packed/cancelled/unselected order.
+    onProgress('ตรวจว่าไม่มีรายการเพิ่งแพ็คครบระหว่างเตรียมไฟล์...');
     const allRows=await sListValues('order:'+date+':',true,true);
     const all=allRows.map(e=>JSON.parse(e.value));
     const stillPending=unpackedRows(allRows).filter(o=>wanted.has(o.orderId));
     if(unpackedSignature(stillPending)!==unpackedSignature(selectedRows))throw new Error('มีออเดอร์เพิ่งแพ็คครบหรือข้อมูลเปลี่ยนระหว่างเตรียม PDF กรุณาตรวจรายการใหม่');
     const forbidden=all.filter(o=>!wanted.has(o.orderId)).flatMap(unpackedOriginalIds);
-    await validateUnpackedPdfFiles(batch.files,ids,forbidden);
+    await validateUnpackedPdfFiles(batch.files,ids,forbidden,onProgress);
     await checkUnpackedPrintQueue();
-    const receipts=await submitLabelFiles(batch.files,true,'packcheck_unpacked_reprint_v1:'+date+':');
+    const receipts=await submitLabelFiles(batch.files,true,'packcheck_unpacked_reprint_v1:'+date+':',onProgress);
+    onProgress('บันทึกประวัติส่งพิมพ์...');
     const key='unpacked-reprint:'+date+':'+Date.now()+'-'+crypto.randomUUID();
     await sBatchSet([{key,value:JSON.stringify({date,at:Date.now(),by:State.staffName||'',orderIds:ids,receipts})}]);
     receipts.forEach(receipt=>{if(receipt.reprintKey)localStorage.removeItem(receipt.reprintKey);});
@@ -7509,9 +7532,14 @@ async function openUnpackedReprint(){
       if(!confirmation.checked||dialog.busy)return;
       const selected=chosen(),planned=rows.filter(o=>selected.has(o.orderId));
       if(!planned.length)return;
-      dialog.busy=true;update();status.textContent='ตรวจคิวและตรวจสถานะออเดอร์ล่าสุด...';
-      try{const result=await performUnpackedReprint(date,planned);dialog.busy=false;closeUnpackedReprint();toast(`ส่งพิมพ์ ${result.count} รายการที่ยังแพ็คไม่ครบแล้ว — ผลแพ็คและผลตรวจเดิมคงเดิม`);}
+      dialog.busy=true;update();
+      const started=Date.now();let phase='ตรวจคิวและตรวจสถานะออเดอร์ล่าสุด...';
+      const paint=()=>{if(element.isConnected)status.textContent=phase+'\nใช้เวลา '+Math.floor((Date.now()-started)/60000)+' นาที '+Math.floor(((Date.now()-started)/1000)%60)+' วินาที';};
+      const progress=message=>{phase=message;paint();};
+      paint();const tick=setInterval(paint,1000);
+      try{const result=await performUnpackedReprint(date,planned,progress);dialog.busy=false;closeUnpackedReprint();toast(`ส่งพิมพ์ ${result.count} รายการที่ยังแพ็คไม่ครบแล้ว — ผลแพ็คและผลตรวจเดิมคงเดิม`);}
       catch(error){status.textContent='❌ '+error.message;dialog.busy=false;update();}
+      finally{clearInterval(tick);}
     };
     update();element.querySelector('#unpacked-close').focus({preventScroll:true});
   }catch(error){toast('❌ '+error.message);}
