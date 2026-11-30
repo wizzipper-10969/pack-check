@@ -821,6 +821,23 @@
 .pc-photo-badge{display:inline-flex;align-items:center;gap:4px;border-radius:8px;padding:4px 7px;font-size:11px;line-height:1.35;font-weight:700;margin-top:6px}.pc-photo-badge.is-sent{color:#08745a;background:#dbf6eb}.pc-photo-badge.is-missing{color:#7a7088;background:#eee9f4}.pc-photo-badge.is-missing-packed{color:#b3450d;background:#fff0dc;border:1px solid #ffd4a0}.order-item.pc-photo-needed{box-shadow:inset 3px 0 #f59a38}.pc-photo-panel{padding:14px;border:1px solid var(--border,#e6def5);border-radius:19px;background:var(--surface,#faf8ff);margin-bottom:14px}.pc-photo-panel-head{display:flex;gap:10px;justify-content:space-between;flex-wrap:wrap;align-items:center;font-size:13px;margin-bottom:10px}.pc-photo-panel-head .muted{font-size:11px}.pc-photo-filter-row{display:flex;gap:7px;flex-wrap:wrap}.pc-photo-filter{font:inherit;font-size:12px;font-weight:600;border:1px solid #e5dcf4;border-radius:12px;background:#fff;color:#6c568a;padding:9px 11px;min-height:42px;cursor:pointer;touch-action:manipulation}.pc-photo-filter b{display:inline-block;min-width:20px;padding:1px 5px;margin-left:3px;border-radius:7px;background:#f0eafc}.pc-photo-filter[aria-pressed=true]{background:var(--accent,#6844df);color:#fff;border-color:var(--accent,#6844df)}.pc-photo-filter[aria-pressed=true] b{background:#ffffff26}.pc-photo-filter:focus-visible{outline:2px solid #a68be8;outline-offset:2px}@media(max-width:559px){.pc-photo-filter{flex:1 1 calc(50% - 7px);font-size:11px;padding:9px 5px}.pc-photo-panel{padding:12px}}@media print{.pc-photo-panel{display:none}}
 
 </style>
+<style id="pc-camera-popup">
+.pc-scanner-overlay{position:fixed;inset:0;z-index:1200;display:flex;align-items:center;justify-content:center;padding:16px;padding-top:max(16px,env(safe-area-inset-top));padding-bottom:max(16px,env(safe-area-inset-bottom));background:rgba(23,21,28,.65);backdrop-filter:blur(5px);}
+.pc-scanner-dialog{width:100%;max-width:560px;max-height:calc(100dvh - 32px);overflow:auto;background:#fff;border-radius:24px;padding:20px;box-shadow:0 24px 80px #0005;animation:pc-scanner-enter .18s ease-out;}
+.pc-scanner-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:14px;}
+.pc-scanner-heading h2{margin:0;font-size:20px;}.pc-scanner-heading p{margin:5px 0 0;font-size:13px;color:var(--muted);}
+.pc-scanner-close{flex-shrink:0;width:44px;height:44px;border-radius:50%;border:1px solid var(--border);background:#f6f3ff;color:var(--text);font-size:20px;cursor:pointer;touch-action:manipulation;}
+.pc-scanner-close:focus-visible,.pc-scanner-manual:focus-visible{outline:3px solid var(--accent);outline-offset:3px;}
+.pc-scanner-dialog #cam-wrap{margin:0;width:100%;min-height:160px;background:#17151c;}
+.pc-scanner-dialog #reader video{width:100%!important;max-height:48vh!important;max-height:48dvh!important;object-fit:contain!important;}
+.pc-scanner-status{margin:12px 0;font-size:13px;color:var(--muted);overflow-wrap:anywhere;min-height:20px;}
+.pc-scanner-manual{width:100%;min-height:46px;touch-action:manipulation;}
+body.pc-scanner-open .feedback,body.pc-scanner-open .toast{z-index:1300;}
+@keyframes pc-scanner-enter{from{opacity:0;transform:translateY(12px) scale(.98);}to{opacity:1;transform:none;}}
+@media(prefers-reduced-motion:reduce){.pc-scanner-dialog{animation:none;}}
+@media print{.pc-scanner-overlay{display:none!important;}}
+
+</style>
 <style id="pc-desktop-full-width">
 /* Desktop fills the available application window; mobile keeps its own layout. */
 @media screen and (min-width:900px){
@@ -1422,6 +1439,7 @@ document.getElementById('staff-modal-skip').onclick = closeStaffModal;
 // the screen back to the label-scan list once the modal is done; autoClose=false is the
 // manual "📷 ถ่ายรูปกล่อง" button on an already-open order, which just re-renders in place
 function openBoxPhotoModal(order, autoClose){
+  stopCamera().catch(()=>{});
   State.pendingBoxPhotoDate=State.date;
   State.pendingCloseOrder = order;
   State.boxPhotoAutoClose = !!autoClose;
@@ -3517,6 +3535,7 @@ function wireVerifyList(){
 
 let verifyPopupTimer = null;
 function showVerifyPopup(order, kind){
+  stopCamera().catch(()=>{});
   const el = document.getElementById('verify-popup');
   if(!el) return;
   const itemLines = order.items.map(it =>
@@ -3837,6 +3856,7 @@ async function startCameraNative(onDecode){
     detector = new BarcodeDetector({ formats });
   }catch(e){ return false; }
 
+  if(scannerPopup?.closed)return 'denied';
   scanGuard = { code: null, lastSeen: 0 };
   wrap.classList.add('active');
   State.camActive = true;
@@ -3923,42 +3943,83 @@ async function startCameraNative(onDecode){
 // render() เขียน main.innerHTML ใหม่ทุกครั้งที่สแกนสำเร็จ ซึ่งเคยทำให้กล้องถูกทำลายแล้วต้องเปิดใหม่
 // (บน iOS ช้า 1–2 วินาที) — ถอด #cam-wrap ที่กล้องกำลังเล่นอยู่ออกก่อน แล้วใส่กลับเข้าไปในหน้าใหม่
 // ใน task เดียวกัน (วิดีโอจึงไม่ถูกหยุด)
-function detachLiveCamera(){
-  const cam = State.nativeCam;
-  const wrap = document.getElementById('cam-wrap');
-  if(cam && cam.running && wrap && wrap.contains(cam.video) && wrap.parentNode){
-    wrap.parentNode.removeChild(wrap);
-    return wrap;
+// Keep the live scanner outside #main so scanning can redraw the order safely.
+let scannerPopup=null,scannerOpening=false,scannerStopping=null;
+function scannerButtonsIdle(){
+  for(const id of ['cam-toggle','order-cam-toggle','verify-cam-toggle']){
+    const button=document.getElementById(id);
+    if(button){button.disabled=false;button.textContent=id==='cam-toggle'?'📷 เปิดกล้องสแกน':'📷 เปิดกล้องสแกนใบปะหน้า';}
   }
-  return null;
 }
+function dismissScannerPopup(session){
+  if(!session||session.closed)return;
+  session.closed=true;
+  session.overlay.remove();
+  if(session.slot.isConnected)session.slot.replaceWith(session.wrap);
+  session.wrap.classList.remove('active');
+  document.body.style.overflow=session.overflow;
+  document.body.classList.remove('pc-scanner-open');
+  if(session.app&&!session.wasInert)session.app.removeAttribute('inert');
+  document.removeEventListener('keydown',session.keys,true);
+  scannerButtonsIdle();
+  const target=session.returnToInput?document.getElementById('scan-input')||document.getElementById('order-scan-input')||document.getElementById('verify-scan-input'):session.opener;
+  if(target?.isConnected)target.focus({preventScroll:true});
+}
+function showScannerPopup(){
+  const wrap=document.getElementById('cam-wrap');if(!wrap)return null;
+  const slot=document.createElement('span');slot.hidden=true;slot.dataset.scannerSlot='';wrap.replaceWith(slot);
+  const overlay=document.createElement('div');overlay.className='pc-scanner-overlay';
+  overlay.innerHTML='<section class="pc-scanner-dialog" role="dialog" aria-modal="true" aria-labelledby="pc-scanner-title"><div class="pc-scanner-heading"><div><h2 id="pc-scanner-title">สแกนบาร์โค้ด</h2><p>วางบาร์โค้ดหรือ QR ให้อยู่ในกรอบกล้อง</p></div><button type="button" class="pc-scanner-close" aria-label="ปิดกล้อง">✕</button></div><div class="pc-scanner-view"></div><p class="pc-scanner-status" role="status">กำลังเปิดกล้อง…</p><button type="button" class="btn secondary pc-scanner-manual">ปิดกล้อง / พิมพ์รหัสเอง</button></section>';
+  const app=document.getElementById('app'),session={wrap,slot,overlay,app,wasInert:app?.hasAttribute('inert'),opener:document.activeElement,overflow:document.body.style.overflow,closed:false};
+  overlay.querySelector('.pc-scanner-view').append(wrap);wrap.classList.add('active');
+  const close=()=>{stopCamera().catch(()=>{});};
+  overlay.querySelector('.pc-scanner-close').onclick=close;
+  overlay.querySelector('.pc-scanner-manual').onclick=()=>{session.returnToInput=true;close();};
+  overlay.onclick=e=>{if(e.target===overlay)close();};
+  session.keys=e=>{
+    if(e.key==='Escape'){e.preventDefault();e.stopPropagation();close();}
+    if(e.key==='Tab'){
+      const buttons=[...overlay.querySelectorAll('button:not(:disabled)')],first=buttons[0],last=buttons.at(-1);
+      if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus();}
+      else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus();}
+    }
+  };
+  document.addEventListener('keydown',session.keys,true);
+  document.body.append(overlay);document.body.style.overflow='hidden';document.body.classList.add('pc-scanner-open');app?.setAttribute('inert','');
+  overlay.querySelector('.pc-scanner-close').focus({preventScroll:true});return session;
+}
+function detachLiveCamera(){return scannerPopup&&!scannerPopup.closed?scannerPopup.wrap:null;}
 function reattachLiveCamera(kept){
-  if(!kept) return;
-  const nw = document.getElementById('cam-wrap');
-  if(!nw){
-    // หน้าใหม่ไม่มีช่องกล้อง — ปิดกล้องให้เรียบร้อยแทนปล่อยค้าง
-    stopCamera();
-    return;
-  }
-  nw.replaceWith(kept);
-  ['cam-toggle','order-cam-toggle','verify-cam-toggle'].forEach(id => {
-    const b = document.getElementById(id);
-    if(b) b.textContent = '⏹ ปิดกล้อง';
-  });
-  const v = State.nativeCam && State.nativeCam.video;
-  if(v && v.paused){ try{ v.play(); }catch(e){} }
+  const session=scannerPopup;if(!kept||!session||session.closed)return;
+  const replacement=document.querySelector('#main #cam-wrap');
+  if(!replacement){stopCamera().catch(()=>{});return;}
+  const slot=document.createElement('span');slot.hidden=true;slot.dataset.scannerSlot='';replacement.replaceWith(slot);session.slot=slot;
+  for(const id of ['cam-toggle','order-cam-toggle','verify-cam-toggle']){const b=document.getElementById(id);if(b)b.textContent='⏹ ปิดกล้อง';}
+}
+async function startCamera(onDecode){
+  if(scannerOpening||scannerStopping||scannerPopup){toast('กล้องกำลังทำงาน กรุณารอสักครู่');return false;}
+  onDecode=onDecode||handleScan;
+  const session=showScannerPopup();if(!session)return false;
+  scannerPopup=session;scannerOpening=true;
+  const decoded=code=>{if(!session.closed){session.overlay.querySelector('.pc-scanner-status').textContent='อ่านรหัส: '+code;onDecode(code);}};
+  let ok=false;
+  try{
+    let nativeResult=false;
+    if(typeof BarcodeDetector!=='undefined')nativeResult=await startCameraNative(decoded);
+    if(!session.closed&&nativeResult!=='denied')ok=nativeResult===true||await startCameraLegacy(decoded);
+    if(session.closed||!ok){await stopCamera();return false;}
+    session.overlay.querySelector('.pc-scanner-status').textContent='กล้องพร้อมสแกน';return true;
+  }catch(error){await stopCamera();toast('เปิดกล้องไม่สำเร็จ กรุณาลองใหม่หรือพิมพ์รหัสเอง');return false;}
+  finally{scannerOpening=false;if(session.closed&&scannerPopup===session)scannerPopup=null;}
+}
+async function stopCamera(){
+  const session=scannerPopup;dismissScannerPopup(session);
+  session?.wrap.querySelectorAll('video').forEach(video=>{try{video.srcObject?.getTracks().forEach(track=>track.stop());}catch(e){}});
+  if(!scannerStopping){scannerStopping=stopScannerHardware().finally(()=>{scannerStopping=null;});}
+  await scannerStopping;
+  if(!scannerOpening&&scannerPopup===session)scannerPopup=null;
 }
 
-async function startCamera(onDecode){
-  onDecode = onDecode || handleScan;
-  if(typeof BarcodeDetector !== 'undefined'){
-    const r = await startCameraNative(onDecode);
-    if(r === true) return true;
-    if(r === 'denied') return false;
-    // r === false → ใช้ไม่ได้ ถอยไปใช้ html5-qrcode เดิมด้านล่าง
-  }
-  return startCameraLegacy(onDecode);
-}
 
 async function startCameraLegacy(onDecode){
   onDecode = onDecode || handleScan;
@@ -3996,6 +4057,7 @@ async function startCameraLegacy(onDecode){
 
   let lastErr = null;
   for(const attempt of attempts){
+    if(scannerPopup?.closed)return false;
     try{
       State.html5Qr = attempt.constructorConfig
         ? new Html5Qrcode('reader', attempt.constructorConfig)
@@ -4060,7 +4122,7 @@ async function startCameraLegacy(onDecode){
     return false;
   }
 }
-async function stopCamera(){
+async function stopScannerHardware(){
   const qr = State.html5Qr;
   State.camActive = false;
   const wrap = document.getElementById('cam-wrap');
