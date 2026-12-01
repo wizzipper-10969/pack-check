@@ -7970,6 +7970,34 @@ async function renderAutoBotView(){
   renderAutoBotDOM();
 }
 
+// Retry the normal new-order cycle; never clear submitted-job receipts or force reprint.
+async function retryFailedBotRound(time){
+  const cfg=State.autoBotCfg,date=todayStr(),key=date+'_'+time;
+  if(!cfg||!cfg.schedules.includes(time)||cfg.lastRunMap[key]?.status!=='error')return;
+  if(State.autoBotRetrying||State.autoBotRunning||State.labelPrintBusy){toast('มีงานพิมพ์กำลังทำงาน กรุณารอให้เสร็จก่อน');return;}
+  const previous={...cfg.lastRunMap[key]},started=Date.now();
+  State.autoBotRetrying=true;
+  cfg.lastRunMap[key]={...previous,ts:started,status:'running'};
+  if(State.view==='autobot')renderAutoBotDOM();
+  try{
+    await saveAutoBotConfig();
+    await runAutoPrintBotCycle(time,true,true);
+    const log=cfg.logs.find(entry=>entry.round===time&&entry.ts>=started);
+    if(!log)throw new Error('ยังไม่ได้เริ่มรอบนี้ กรุณารอให้งานพิมพ์อื่นเสร็จแล้วลองใหม่');
+    cfg.lastRunMap[key]=log.status==='cancelled'
+      ? {...previous,lastRetryAt:started}
+      : {...previous,ts:log.ts,count:log.count||0,status:log.status==='error'?'error':'done',lastRetryAt:started};
+  }catch(error){
+    cfg.lastRunMap[key]={...previous,status:'error',lastRetryAt:started};
+    toast('❌ ลองรอบ '+time+' ใหม่ไม่สำเร็จ: '+error.message);
+  }finally{
+    try{await saveAutoBotConfig();}
+    catch(error){cfg.lastRunMap[key]={...previous,status:'error',lastRetryAt:started};toast('❌ บันทึกสถานะรอบไม่สำเร็จ กรุณาตรวจประวัติก่อนลองอีกครั้ง');}
+    State.autoBotRetrying=false;
+    if(State.view==='autobot')renderAutoBotDOM();
+  }
+}
+
 function renderAutoBotDOM(){
   const main = document.getElementById('main');
   const cfg = State.autoBotCfg;
@@ -7992,7 +8020,10 @@ function renderAutoBotDOM(){
             </div>
           </div>
         </div>
-        <button type="button" data-bot-del-time="${esc(t)}" style="background:var(--danger-dim);color:var(--danger);border:none;border-radius:12px;padding:8px 12px;font-weight:700;font-size:12.5px;cursor:pointer">ลบ</button>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end">
+          ${ranInfo?.status==='error'?`<button type="button" class="btn secondary" data-bot-retry-time="${esc(t)}" ${State.autoBotRunning||State.autoBotRetrying||State.labelPrintBusy?'disabled':''} style="width:auto;min-height:44px;padding:10px 14px;font-size:13px" title="ตรวจออเดอร์ที่ยังไม่ส่งพิมพ์ โดยไม่ล้างประวัติเดิม">↻ ลองใหม่</button>`:''}
+          <button type="button" data-bot-del-time="${esc(t)}" ${State.autoBotRunning||State.autoBotRetrying?'disabled':''} style="background:var(--danger-dim);color:var(--danger);border:none;border-radius:12px;min-height:44px;padding:8px 12px;font-weight:700;font-size:12.5px;cursor:pointer">ลบ</button>
+        </div>
       </div>
     `;
   }).join('') : '<div class="empty" style="padding:20px">ยังไม่ได้ตั้งรอบเวลา — เพิ่มเวลาที่ต้องการให้บอทปริ้นด้านล่าง</div>';
@@ -8097,6 +8128,7 @@ function wireAutoBotDOM(){
     }
   };
 
+  document.querySelectorAll('[data-bot-retry-time]').forEach(btn=>{btn.onclick=()=>retryFailedBotRound(btn.dataset.botRetryTime);});
   document.querySelectorAll('[data-bot-del-time]').forEach(btn => {
     btn.onclick = async () => {
       const t = btn.dataset.botDelTime;
@@ -8164,8 +8196,8 @@ function downloadWindowsSilentPrintScript(){
 }
 
 // ฟังก์ชันหลักสำหรับบอทรับออเดอร์ + ปริ้นใบปะหน้าอัตโนมัติ
-async function runAutoPrintBotCycle(roundLabel, manual = false){
-  if(State.autoBotRunning || State.labelPrintBusy) return;
+async function runAutoPrintBotCycle(roundLabel, manual = false, retryRound = false){
+  if(State.autoBotRunning || State.labelPrintBusy || (State.autoBotRetrying && !retryRound)) return;
   State.autoBotRunning = true;
   const cfg = State.autoBotCfg;
   if(State.view === 'autobot') renderAutoBotDOM();
@@ -8224,7 +8256,7 @@ async function runAutoPrintBotCycle(roundLabel, manual = false){
 
 // ตัวจับเวลาเบื้องหลัง (เช็คทุก 15 วินาที)
 setInterval(async () => {
-  if(!State.autoBotCfg || !State.autoBotCfg.enabled || State.autoBotRunning || State.labelPrintBusy) return;
+  if(!State.autoBotCfg || !State.autoBotCfg.enabled || State.autoBotRunning || State.autoBotRetrying || State.labelPrintBusy) return;
   const now = new Date();
   const p = n => String(n).padStart(2, '0');
   const hhmm = `${p(now.getHours())}:${p(now.getMinutes())}`;
