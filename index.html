@@ -838,6 +838,15 @@ body.pc-scanner-open .feedback,body.pc-scanner-open .toast{z-index:1300;}
 @media print{.pc-scanner-overlay{display:none!important;}}
 
 </style>
+<style id="pc-shipping-audit-style">
+.pc-shipping-audit{border:1px solid #d9d0f5!important;}.pc-audit-heading{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;}.pc-audit-heading strong{font-size:16px;}.pc-audit-heading p,.pc-audit-note{font-size:12px;color:var(--muted);line-height:1.6;}.pc-audit-heading p{margin:4px 0 12px;}.pc-audit-heading button{width:auto;min-height:44px;}
+.pc-audit-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px;margin:10px 0;}.pc-audit-stat{border:1px solid var(--border);border-radius:14px;background:#fff;color:var(--text);padding:12px;text-align:left;cursor:pointer;font:inherit;min-height:74px;}.pc-audit-stat b{display:block;font-size:24px;}.pc-audit-stat span{font-size:12px;}.pc-audit-stat[aria-pressed=true]{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent);background:var(--accent-soft);}.pc-audit-stat.is-warning b{color:var(--danger);}.pc-audit-stat:focus-visible{outline:3px solid var(--accent);outline-offset:2px;}
+.pc-audit-warning{margin-top:9px;padding:10px;border-radius:12px;background:#fff3e5;color:#8a4400;font-size:12px;overflow-wrap:anywhere;}.pc-audit-missing{font-size:13px;margin-top:12px;}.pc-audit-missing summary{cursor:pointer;font-weight:700;min-height:40px;display:list-item;}.pc-audit-missing>div{max-height:280px;overflow:auto;}.pc-audit-missing-row{padding:9px 0;border-top:1px solid var(--border);}.pc-audit-missing-row span{display:block;font-size:12px;color:var(--muted);overflow-wrap:anywhere;}.pc-audit-missing-row strong{overflow-wrap:anywhere;}
+.pc-audit-badge{display:inline-block;margin-top:5px;font-size:11px;padding:4px 7px;border-radius:8px;background:#eeeaf7;color:var(--muted);}.pc-audit-badge.is-shipped{background:#dff8ef;color:#047857;}.pc-audit-badge.is-warning{background:#fff0dc;color:#a64d00;}
+@media(min-width:1400px){.pc-audit-stats{grid-template-columns:repeat(6,minmax(0,1fr));}}
+@media(max-width:559px){.pc-audit-stats{grid-template-columns:repeat(2,minmax(0,1fr));}.pc-audit-heading button{width:100%;}}
+
+</style>
 <style id="pc-desktop-full-width">
 /* Desktop fills the available application window; mobile keeps its own layout. */
 @media screen and (min-width:900px){
@@ -1861,7 +1870,8 @@ function watchOrders(date){
       .orderBy(firebase.firestore.FieldPath.documentId())
       .startAt(prefix)
       .endAt(prefix + '')
-      .onSnapshot(snap => {
+      .onSnapshot({includeMetadataChanges:true}, snap => {
+        if(orderLive.docs===docs)orderLive.shippingAuditQcFresh=!snap.metadata.fromCache&&!snap.metadata.hasPendingWrites;
         snap.docChanges().forEach(ch => {
           if(ch.type === 'removed') docs.delete(ch.doc.id);
           else docs.set(ch.doc.id, ch.doc.data().value);
@@ -1870,7 +1880,7 @@ function watchOrders(date){
         if(first){ first = false; resolve(); }
       }, err => {
         console.error('order listener failed', err);
-        if(orderLive.docs === docs) orderLive.failed = true; // รอบหน้าจะเริ่มฟังใหม่
+        if(orderLive.docs === docs){orderLive.failed=true;orderLive.shippingAuditQcFresh=false;if(typeof refreshPhotoStatusOnScreen==='function')refreshPhotoStatusOnScreen();} // รอบหน้าจะเริ่มฟังใหม่
         if(first){ first = false; reject(err); }
       });
   });
@@ -3427,6 +3437,7 @@ function renderVerifyList(){
           ${o.tracking ? `<div class="mono muted" style="font-size:11px;margin-top:1px">📦 ${esc(o.tracking)}</div>` : ''}
           ${orderInfoLine(o,11,1)}
           ${boxPhotoBadgeHtml(o)}
+          <div data-shipping-audit-badge></div>
           ${o.packedBy ? `<div class="muted" style="font-size:11px;margin-top:1px">👤 แพ็คโดย ${esc(o.packedBy)}</div>` : ''}
         </div>
         <div style="text-align:right">
@@ -8585,6 +8596,135 @@ const photoPreviousVerifyRender=renderVerifyList;
 renderVerifyList=function(){return photoPreviousVerifyRender().replace('<input type="text" id="search-box"',photoStatusPanel('verify')+'<input type="text" id="search-box"');};
 const photoPreviousVerifyWire=wireVerifyList;
 wireVerifyList=function(){photoPreviousVerifyWire();wirePhotoStatusFilters('verify');};
+
+</script>
+<script id="pc-shipping-audit-script">
+const ShippingAudit=(()=>{
+  const shipped=new Set(['IN_TRANSIT','DELIVERED','COMPLETED']),waiting=new Set(['AWAITING_SHIPMENT','AWAITING_COLLECTION']);
+  const requests=['IN_TRANSIT','DELIVERED','COMPLETED','ALL_UNSHIPPED'];
+  const snapshots=new Map(),cacheLoads=new Set();let filter='all',busy=false,phase='';
+  function rows(){
+    if(orderLive.date===State.date&&orderLive.ready&&!orderLive.failed){const result=[];for(const raw of orderLive.docs.values()){try{result.push(JSON.parse(raw));}catch(e){}}return result;}
+    return State.verifyOrders||[];
+  }
+  function rowUnits(order){
+    const ids=apiOrderOriginalIds(order).map(String),units=new Map();
+    const refs=(order.shipmentRefs||[]).filter(r=>r.tracking||r.packageId);
+    const add=(tracking,packageId,orderId)=>{const key=tracking?'T:'+tracking:packageId?'P:'+packageId:'O:'+order.orderId;if(!units.has(key))units.set(key,{key,tracking:tracking||'',packageId:packageId||'',ids:new Set()});if(orderId)units.get(key).ids.add(String(orderId));};
+    refs.forEach(r=>add(String(r.tracking||''),String(r.packageId||''),r.orderId));
+    if(order.tracking&&!refs.some(r=>r.tracking===order.tracking))add(String(order.tracking),'',ids.length===1?ids[0]:null);
+    if(!units.size)add('','',null);
+    if(units.size===1||!refs.length)for(const unit of units.values())ids.forEach(id=>unit.ids.add(id));
+    else for(const unit of units.values())if(!unit.ids.size)ids.forEach(id=>unit.ids.add(id));
+    return [...units.values()].map(unit=>({...unit,ids:[...unit.ids],order}));
+  }
+  function normalized(order){
+    const id=String(order.id||order.order_id||'');if(!id)return null;
+    const refs=apiShipmentRefs([order]);
+    return {id,status:String(order.status||''),trackings:[...new Set(refs.map(r=>r.tracking))],packages:[...(order.packages||[]),...(order.package_list||[])].map(p=>({id:String(p.id||p.package_id||''),tracking:String(p.tracking_number||''),status:String(p.status||'')})),collectionTime:Number(order.collection_time)||0,updatedAt:Number(order.update_time)||0};
+  }
+  function resolve(unit,records){
+    const candidates=unit.ids.map(id=>records.get(id)).filter(Boolean);if(!candidates.length)return {status:'unknown',reason:'ไม่พบในข้อมูลที่ Worker ส่งกลับ'};
+    const states=[];
+    for(const record of candidates){
+      if(unit.tracking&&record.trackings.length&&!record.trackings.includes(unit.tracking))continue;
+      let status=record.status;
+      const parcel=record.packages.find(p=>unit.packageId&&p.id===unit.packageId||unit.tracking&&p.tracking===unit.tracking);
+      if(parcel&&(shipped.has(parcel.status)||waiting.has(parcel.status)))status=parcel.status;
+      else if(record.trackings.length>1)return {status:'unknown',reason:'API ไม่แยกสถานะของแต่ละพัสดุ'};
+      if(shipped.has(status)||waiting.has(status))states.push({status,time:record.collectionTime});
+    }
+    if(!states.length)return {status:'unknown',reason:'เลขพัสดุไม่ตรง หรือสถานะยังยืนยันไม่ได้'};
+    const actual=states.filter(s=>shipped.has(s.status));
+    if(actual.length&&actual.length!==states.length)return {status:'unknown',reason:'สถานะออเดอร์ในกลุ่มยังไม่ตรงกัน'};
+    return actual.length?{status:'shipped',detail:actual.map(s=>s.status).join('/'),time:Math.max(...actual.map(s=>s.time))}:{status:'waiting'};
+  }
+  function checked(unit,siblings){
+    if(orderStatus(unit.order)!=='done')return false;
+    if(siblings.length>1)return !!(unit.tracking&&unit.order.shipmentChecks?.[unit.tracking]?.at);
+    return verifyStatusOf(unit.order)==='verified';
+  }
+  function report(){
+    const snapshot=snapshots.get(State.date),records=new Map();
+    for(const record of snapshot?.records||[])records.set(record.id,record);
+    const units=new Map(),byRow=new Map();
+    for(const order of rows()){
+      if(order.cancelled)continue;
+      const local=rowUnits(order),values=[];
+      for(const unit of local){
+        const state=resolve(unit,records),qc=checked(unit,local),owner={orderId:order.orderId,packed:orderStatus(order)==='done',checked:qc};
+        let result=units.get(unit.key);
+        if(!result){result={...unit,...state,checked:qc,owners:[owner]};units.set(unit.key,result);}
+        else{result.owners.push(owner);result.checked=result.checked&&qc;if(result.status!==state.status){result.status='unknown';result.reason='ข้อมูลพัสดุซ้ำมีสถานะขัดแย้งกัน';}}
+        values.push(result);
+      }
+      byRow.set(order.orderId,values);
+    }
+    const all=[...units.values()],sent=all.filter(u=>u.status==='shipped'),missing=sent.filter(u=>!u.checked);
+    return {snapshot,all,sent,missing,byRow,counts:{all:all.length,shipped:sent.length,checked:sent.length-missing.length,missing:missing.length,waiting:all.filter(u=>u.status==='waiting').length,unknown:all.filter(u=>u.status==='unknown').length}};
+  }
+  function matches(units){
+    if(filter==='all')return true;
+    if(filter==='checked')return units.some(u=>u.status==='shipped')&&units.filter(u=>u.status==='shipped').every(u=>u.checked);
+    if(filter==='missing')return units.some(u=>u.status==='shipped'&&!u.checked);
+    return units.some(u=>u.status===(filter==='shipped'?'shipped':filter==='waiting'?'waiting':'unknown'));
+  }
+  function dateTime(value){const n=Number(value);return n>0?new Date(n<1e12?n*1000:n).toLocaleString('th-TH'):'ไม่ได้ระบุเวลารับพัสดุ';}
+  function paint(){
+    if(State.view!=='verify'||State.verifySub==='detail')return;
+    const root=document.getElementById('main'),panel=root?.querySelector('[data-shipping-audit]');if(!panel)return;
+    const data=report(),labels={all:'พัสดุทั้งหมด',shipped:'ส่งจริงแล้ว',checked:'ส่งแล้วและตรวจครบ',missing:'ส่งแล้วแต่ขาดตรวจ',waiting:'ยังรอส่ง',unknown:'ยังยืนยันสถานะไม่ได้'};
+    const stale=data.snapshot?.checkedAt>0&&Date.now()-data.snapshot.checkedAt>5*60*1000;
+    const detailsOpen=filter==='missing'||panel.querySelector('details')?.open;
+    const qcFresh=orderLive.date===State.date&&!orderLive.failed&&orderLive.shippingAuditQcFresh===true;
+    panel.innerHTML=`<div class="pc-audit-heading"><div><strong>🚚 จัดส่งจริงเทียบผลยิงตรวจ</strong><p>รอบแพ็ค ${esc(fmtDateTH(State.date))} · ใช้สถานะขนส่งล่าสุด ไม่ใช่ยอดขนส่งรับเฉพาะวันนั้น</p></div><button type="button" class="btn secondary" data-audit-refresh ${busy?'disabled':''}>${busy?'กำลังตรวจสถานะ...':'อัปเดตสถานะจาก TikTok'}</button></div><div class="pc-audit-stats">${Object.entries(labels).map(([key,label])=>`<button type="button" data-audit-filter="${key}" aria-pressed="${filter===key}" class="pc-audit-stat ${key==='missing'?'is-warning':''}"><b>${data.counts[key]}</b><span>${label}</span></button>`).join('')}</div><div class="pc-audit-note" role="status">${busy?esc(phase):data.snapshot?.checkedAt>0?'อัปเดตเมื่อ '+esc(dateTime(data.snapshot.checkedAt))+(stale?' · ข้อมูลเก่า กดอัปเดตเพื่อดูสถานะล่าสุด':''):'ยังไม่ได้โหลดสถานะขนส่ง กดอัปเดตเพื่อตรวจสอบ'}<br>นับเลขพัสดุไม่ซ้ำ; ถ้าไม่มีเลขใช้กลุ่มออเดอร์ · ตรวจครบอ้างอิงผลตรวจในระบบ · ยอดทั้งรอบไม่เปลี่ยนตามคำค้น · ตัวกรองไม่อ่าน Firebase เพิ่ม</div>${!qcFresh?'<div class="pc-audit-warning">ผลตรวจใช้ข้อมูลที่โหลดอยู่ ยังยืนยันกับ Firebase ล่าสุดไม่ได้ ยอดตรวจอาจเปลี่ยนเมื่อเชื่อมต่อสำเร็จ</div>':''}${data.snapshot?.warnings?.length?`<div class="pc-audit-warning">${data.snapshot.warnings.map(esc).join('<br>')}<br>รายการที่ไม่พบยังยืนยันสถานะไม่ได้</div>`:''}<details class="pc-audit-missing" ${filter==='missing'?'open':''}><summary>ส่งจริงแล้วแต่ขาดผลตรวจ ${data.missing.length} พัสดุ${data.snapshot?'':' (ยังไม่ได้โหลดสถานะ)'}</summary><div>${data.missing.length?data.missing.map(unit=>`<div class="pc-audit-missing-row"><strong>${esc(unit.tracking||unit.packageId||unit.order.orderId)}</strong><span>ออเดอร์ ${esc([...new Set(unit.owners.map(o=>o.orderId))].join(' + '))}</span><span>${unit.owners.some(o=>!o.packed)?'⚠️ ยังแพ็คไม่ครบในระบบ':'⚠️ ยังไม่มีผลยิงตรวจครบ'} · ขนส่งรับ: ${esc(dateTime(unit.time))}</span></div>`).join(''):'ยังไม่พบรายการในข้อมูลที่ยืนยันได้'}</div></details>`;
+    panel.querySelector('[data-audit-refresh]').onclick=refresh;
+    if(detailsOpen)panel.querySelector('details').open=true;
+    panel.querySelectorAll('[data-audit-filter]').forEach(button=>button.onclick=()=>{filter=button.dataset.auditFilter;refreshPhotoStatusOnScreen();panel.querySelector('[data-audit-filter="'+filter+'"]').focus({preventScroll:true});});
+    let visible=0;
+    root.querySelectorAll('#order-list .order-item').forEach(card=>{
+      const units=data.byRow.get(card.dataset.id)||[],sent=units.filter(u=>u.status==='shipped'),missing=sent.some(u=>!u.checked),slot=card.querySelector('[data-shipping-audit-badge]');
+      if(slot){slot.className='pc-audit-badge '+(missing?'is-warning':sent.length?'is-shipped':'');slot.textContent=!units.length?'ไม่อยู่ในยอดตรวจจัดส่ง':sent.length?'ส่งจริงแล้ว '+sent.length+'/'+units.length+' พัสดุ · ตรวจ '+sent.filter(u=>u.checked).length+'/'+sent.length:units.some(u=>u.status==='unknown')?'ยังยืนยันสถานะขนส่งไม่ได้':'ขนส่งยังไม่รับพัสดุ';}
+      if(!matches(units))card.style.display='none';
+      if(card.style.display!=='none')visible++;
+    });
+    root.querySelector('[data-audit-empty]')?.remove();
+    if(!visible&&root.querySelector('#order-list .order-item')&&!root.querySelector('[data-photo-empty]')){const empty=document.createElement('div');empty.dataset.auditEmpty='';empty.className='empty';empty.textContent='ไม่มีการ์ดแพ็คครบตรงกับตัวกรอง หากเป็นงานส่งแล้วแต่ยังแพ็คไม่ครบ ดูรายการตกหล่นด้านบน';root.querySelector('#order-list').append(empty);}
+  }
+  async function loadCache(){
+    const date=State.date;if(cacheLoads.has(date))return;cacheLoads.add(date);
+    try{const cached=await idbGet('shipping-audit:v1:'+date),value=cached?.v;
+      if(!snapshots.has(date)&&value?.version===1&&value.date===date&&Number.isFinite(value.checkedAt)&&Array.isArray(value.records)&&value.records.every(r=>typeof r.id==='string'&&typeof r.status==='string'&&Array.isArray(r.trackings)&&Array.isArray(r.packages))){snapshots.set(date,value);if(State.date===date)refreshPhotoStatusOnScreen();}
+    }catch(error){}
+  }
+  async function refresh(){
+    if(busy)return;busy=true;const date=State.date,wanted=new Set(rows().filter(o=>!o.cancelled).flatMap(o=>apiOrderOriginalIds(o).map(String))),records=new Map(),warnings=[];
+    let next=0,done=0;phase='ตรวจสถานะ TikTok 0/4 ชุด';paint();
+    if(!wanted.size){busy=false;phase='';paint();return;}
+    const task=async()=>{while(next<requests.length){const status=requests[next++];
+      try{
+        const {response,data}=await labelFetchData(`${TIKTOK_WORKER_URL}/api/orders?status=${status}`,{},'json',60000);
+        if(!response.ok||(data.code!==undefined&&data.code!==0)||!Array.isArray(data.data?.orders))throw Error(data.message||data.error||'รูปแบบข้อมูลไม่ถูกต้อง');
+        const orders=data.data.orders;
+        if(orders.some(o=>status==='ALL_UNSHIPPED'?!waiting.has(o.status):o.status!==status))throw Error('Worker ส่งสถานะไม่ตรงกับที่ร้องขอ');
+        if(orders.length>=500||Number(data.data.total_count)>orders.length||data.data.has_more||data.data.next_page_token)warnings.push(status+': ข้อมูลอาจถูกจำกัดจำนวน ประวัติเก่าอาจยังมาไม่ครบ');
+        for(const order of orders){const row=normalized(order);if(!row||!wanted.has(row.id))continue;const previous=records.get(row.id);if(!previous||row.updatedAt>previous.updatedAt)records.set(row.id,row);else if(row.updatedAt===previous.updatedAt&&row.status!==previous.status){if(shipped.has(row.status)&&shipped.has(previous.status))records.set(row.id,row);else records.set(row.id,{...previous,status:'CONFLICT'});}}
+      }catch(error){warnings.push(status+': '+String(error.message).replace('จึงหยุดเตรียมใบปะหน้า','จึงหยุดตรวจสถานะ'));}
+      finally{done++;phase='ตรวจสถานะ TikTok '+done+'/4 ชุด';if(State.date===date)paint();}
+    }};
+    try{await Promise.all([task(),task()]);
+      if(records.size||warnings.length<requests.length){const snapshot={version:1,date,checkedAt:Date.now(),records:[...records.values()],warnings};snapshots.set(date,snapshot);try{await idbSet('shipping-audit:v1:'+date,snapshot);}catch(error){}}
+      else{const previous=snapshots.get(date);snapshots.set(date,{...(previous||{version:1,date,checkedAt:0,records:[]}),warnings:['อัปเดตไม่สำเร็จ ข้อมูลเดิมยังไม่ใช่สถานะล่าสุด',...warnings]});}
+    }finally{busy=false;phase='';if(State.date===date)refreshPhotoStatusOnScreen();}
+  }
+  const previousRender=renderVerifyList;
+  renderVerifyList=function(){return previousRender().replace('<div class="stats-row">','<section class="card pc-shipping-audit" data-shipping-audit></section><div class="stats-row">');};
+  const previousPhotoRefresh=refreshPhotoStatusOnScreen;
+  refreshPhotoStatusOnScreen=function(){previousPhotoRefresh();paint();};
+  const previousWire=wireVerifyList;
+  wireVerifyList=function(){previousWire();paint();loadCache();};
+  return {report,rowUnits,normalized,resolve,checked,refresh,paint};
+})();
 
 </script>
 </body>
