@@ -847,6 +847,44 @@ body.pc-scanner-open .feedback,body.pc-scanner-open .toast{z-index:1300;}
 @media(max-width:559px){.pc-audit-stats{grid-template-columns:repeat(2,minmax(0,1fr));}.pc-audit-heading button{width:100%;}}
 
 </style>
+<style>
+:is(#bulkgift-modal,#prize-modal) .modal-card{padding:0;max-width:780px;display:flex;flex-direction:column;overflow:hidden;max-height:92vh;max-height:92dvh}
+:is(#bulkgift-modal,#prize-modal) [hidden]{display:none!important}
+:is(#bulkgift-modal,#prize-modal) header,:is(#bulkgift-modal,#prize-modal) footer,.promo-actions{padding:14px 22px;background:white;flex:none}
+:is(#bulkgift-modal,#prize-modal) h2{margin:0;font-size:21px}
+:is(#bulkgift-modal,#prize-modal) p{color:var(--muted);font-size:13px;margin:4px 0 8px}
+#prize-modal header .pz-switch{margin:6px 0 0}
+.promo-body{overflow:auto;overscroll-behavior:contain;padding:14px 20px;background:#f7f6fb;min-height:0}
+.promo-section{padding:15px;background:white;border:1px solid var(--border);border-radius:16px;margin-bottom:10px}
+.promo-section h3{font-size:15px;margin:0 0 10px}
+.promo-chips,.promo-range{display:flex;gap:7px;flex-wrap:wrap;margin-bottom:8px}
+.promo-chips button,.promo-results button,.promo-catalog summary{font:inherit;color:var(--text);background:white;border:1px solid var(--border);border-radius:12px;padding:8px 12px;cursor:pointer;min-height:40px}
+.promo-chips button[aria-pressed=true],.promo-results button[aria-pressed=true]{background:var(--accent-soft);color:var(--accent);border-color:var(--accent);font-weight:700}
+.promo-range fieldset{min-width:0;flex:1 1 225px;display:flex;gap:8px;border:0;margin:0;padding:0}
+.promo-range legend{font-size:12px;font-weight:bold;color:var(--muted);margin-bottom:4px}
+.promo-range input,.promo-catalog input{min-width:0;background:#f8f7fc;border:1px solid var(--border);border-radius:10px;padding:9px;font:inherit;color:var(--text)}
+.promo-range input{flex:1;width:0}.promo-range input[type=date]{flex:1.35}
+.promo-catalog summary{color:var(--accent);font-weight:700}
+.promo-catalog input{width:100%;margin:8px 0}
+.promo-results{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin-bottom:8px}
+.promo-results button{display:flex;align-items:center;gap:10px;text-align:left;font-size:13px;overflow-wrap:anywhere}
+.promo-thumb{width:48px;height:48px;flex:none;display:grid;place-items:center;background:#f4f2fa;border-radius:8px;overflow:hidden}
+.promo-thumb img{width:100%;height:100%;object-fit:contain}
+#bg-count,#pz-count{font-weight:700;color:var(--accent);font-size:13px;margin-bottom:6px}
+#pz-count.warn{color:#8b4616}
+#prize-modal footer{padding-bottom:0}.promo-actions{margin:0!important;padding-top:8px}
+#prize-modal .pz-chip{min-height:38px}
+@media(max-width:560px){.promo-body{padding:10px}.promo-section{padding:12px}.promo-results{grid-template-columns:1fr}:is(#bulkgift-modal,#prize-modal) footer,.promo-actions{padding-inline:14px;padding-bottom:max(12px,env(safe-area-inset-bottom))}}
+@media(min-width:900px){
+ #bulkgift-modal .modal-card{max-width:980px}
+ #bulkgift-modal .promo-body{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:10px;align-items:start}
+ #bulkgift-modal .promo-section{grid-column:1;margin:0}
+ #bulkgift-modal .promo-section:last-child{grid-column:2;grid-row:1 / span 4;position:sticky;top:0}
+ #bulkgift-modal #bg-list{max-height: min(46vh,480px)}
+}
+#bg-item .promo-thumb{width:38px;height:38px;margin-right:8px;display:inline-grid;vertical-align:middle}
+
+</style>
 <style id="pc-desktop-full-width">
 /* Desktop fills the available application window; mobile keeps its own layout. */
 @media screen and (min-width:900px){
@@ -963,69 +1001,36 @@ body.pc-scanner-open .feedback,body.pc-scanner-open .toast{z-index:1300;}
   </div>
   <div id="bulkgift-modal" class="modal-overlay">
     <div class="modal-card wide">
-      <div class="modal-title">🎀 ใส่ของแถมให้ออเดอร์</div>
-      <div class="modal-desc">เลือกของแถม (สินค้านอกรายการในออเดอร์) แล้วเลือกออเดอร์ที่ต้องใส่ ของแถมจะเข้าไปในรายการที่ต้องแพ็ค และต้องแสกนครบเหมือนสินค้าปกติ — ใช้กับออเดอร์ของวันที่เปิดอยู่</div>
-      <label>ของแถม</label>
+      
+    <header><h2>ใส่ของแถมให้ออเดอร์</h2><p>เลือกของแถมและออเดอร์ที่จะให้พนักงานสแกนตอนแพ็ค</p></header><div class="promo-body">
+    <section class="promo-section"><h3>ของแถมและจำนวน</h3><label>ของแถม</label>
       <div class="pz-addrow"><div id="bg-item" class="pz-count" style="flex:1;margin:0">ยังไม่ได้เลือกของแถม</div><button class="btn secondary" id="bg-pick">เลือก</button></div>
       <label>จำนวนต่อออเดอร์</label>
       <input type="number" id="bg-qty" min="1" value="1" inputmode="numeric">
-      <label>ตัวกรองออเดอร์ (ไม่บังคับ)</label>
-      <div class="row">
-        <div><label>ช่องทาง</label><select id="bg-channel"></select></div>
-        <div><label>ไลฟ์ของ</label><select id="bg-creator"></select></div>
-      </div>
-      <div class="row">
-        <div><label>สั่งตั้งแต่</label><input type="datetime-local" id="bg-start"></div>
-        <div><label>ถึง</label><input type="datetime-local" id="bg-end"></div>
-      </div>
-      <label>สั่งสินค้า (SKU) — เลือกเฉพาะออเดอร์ที่มีสินค้านี้</label>
-      <select id="bg-sku"></select>
-      <div id="bg-sku-hint" class="muted" style="font-size:12px;margin:-6px 0 10px;display:none"></div>
-      <input type="text" id="bg-search" placeholder="ค้นหา Order ID, ชื่อลูกค้า, SKU หรือชื่อสินค้า..." autocomplete="off">
+      </section>
+    <section class="promo-section"><h3>ช่องทางและไลฟ์</h3><label>ช่องทาง</label><select hidden id="bg-channel"></select><div class="promo-chips" id="bg-channel-options"></div><label>ไลฟ์ของ</label><select hidden id="bg-creator"></select><div class="promo-chips" id="bg-creator-options"></div></section>
+    <section class="promo-section"><h3>เวลาที่ลูกค้าสั่งซื้อ</h3><div class="promo-chips" id="bg-period"></div><div class="promo-range"><fieldset><legend>เริ่มต้น</legend><input type="date" aria-label="วันที่เริ่มต้น" id="bg-start-day"><input type="time" aria-label="เวลาเริ่มต้น" id="bg-start-clock"><input type="hidden" id="bg-start"></fieldset><fieldset><legend>สิ้นสุด</legend><input type="date" aria-label="วันที่สิ้นสุด" id="bg-end-day"><input type="time" aria-label="เวลาสิ้นสุด" id="bg-end-clock"><input type="hidden" id="bg-end"></fieldset></div></section><section class="promo-section"><h3>สินค้าที่ลูกค้าสั่ง</h3><select hidden id="bg-sku"></select><details class="promo-catalog" id="bg-catalog"><summary>ทุกสินค้า</summary><input type="search" aria-label="ค้นหาสินค้า" placeholder="ค้นหาชื่อสินค้า หรือ SKU"><div class="promo-results"></div><button type="button" class="btn secondary promo-more">แสดงเพิ่ม</button></details><div id="bg-sku-hint" class="muted"></div></section>
+    <section class="promo-section"><h3>เลือกออเดอร์</h3><input type="text" id="bg-search" placeholder="ค้นหา Order ID, ชื่อลูกค้า, SKU หรือชื่อสินค้า..." autocomplete="off">
       <div class="pz-addrow">
         <button class="btn secondary" id="bg-all">เลือกทั้งหมดที่แสดง</button>
         <button class="btn secondary" id="bg-none">ล้างที่เลือก</button>
       </div>
       <div id="bg-list" class="bg-list"></div>
-      <div id="bg-count" class="pz-count"></div>
-      <div class="row">
-        <button class="btn secondary" id="bg-cancel">ปิด</button>
-        <button class="btn" id="bg-apply">ใส่ของแถม</button>
-      </div>
-    </div>
-  </div>
+      </section></div><footer><div id="bg-count"></div><div class="row"><button id="bg-cancel" class="btn secondary">ปิด</button><button id="bg-apply" class="btn">ใส่ของแถม</button></div></footer></div></div>
   <div id="prize-modal" class="modal-overlay">
     <div class="modal-card wide">
-      <div class="modal-title">🎁 ตั้งค่าลุ้นรางวัล</div>
-      <div class="modal-desc">ออเดอร์ที่เข้าเงื่อนไขด้านล่าง จะขึ้นป้าย <b>"ได้ลุ้นรางวัล"</b> ตอนสแกน (เลือกได้ทั้ง ไลฟ์, ช่วงเวลา, ช่องทาง และสินค้าที่ร่วมรายการ)</div>
-      <label class="pz-switch"><input type="checkbox" id="pz-enabled"> เปิดใช้งานแคมเปญลุ้นรางวัล</label>
-      <div class="row">
-        <div><label>สั่งตั้งแต่</label><input type="datetime-local" id="pz-start"></div>
-        <div><label>ถึง</label><input type="datetime-local" id="pz-end"></div>
-      </div>
-      <label>ไลฟ์ของใครที่เข้าร่วม (Creator Handle)</label>
-      <div id="pz-creators" class="pz-chips"></div>
-      <div class="pz-addrow"><input type="text" id="pz-creator-new" placeholder="เพิ่มชื่อไลฟ์เอง เช่น maphway8" autocomplete="off"><button class="btn secondary" id="pz-creator-add">+ เพิ่ม</button></div>
-      <div class="muted" style="font-size:11.5px;margin:-6px 0 10px">ไม่ติ๊กไลฟ์เลย = นับทุกไลฟ์ (หรือนับตามสินค้าที่เลือกด้านล่าง)</div>
-
-      <label>🎁 สินค้าที่ร่วมรายการลุ้นรางวัล (SKU / ชื่อสินค้า)</label>
-      <div id="pz-products" class="pz-chips"></div>
-      <div class="pz-addrow">
-        <select id="pz-product-select" style="margin-bottom:0;flex:1"><option value="">— เลือกสินค้าจากรายการในระบบ —</option></select>
-        <button class="btn secondary" id="pz-product-add">+ เพิ่มสินค้า</button>
-      </div>
-      <div class="muted" style="font-size:11.5px;margin:-6px 0 10px">ไม่เลือกสินค้าเลย = ทุกสินค้าในไลฟ์ได้ลุ้นรางวัล · ถ้าเลือก = เฉพาะออเดอร์ที่มีสินค้าที่เลือก</div>
-
-      <label>สั่งจากที่ไหน (ช่องทาง)</label>
-      <div id="pz-sources" class="pz-chips"></div>
+      
+    <header><h2>ตั้งค่าลุ้นรางวัล</h2><label class="pz-switch"><input type="checkbox" id="pz-enabled"> เปิดใช้งานแคมเปญ</label></header><div class="promo-body">
+    <section class="promo-section"><h3>เวลาที่ลูกค้าสั่งซื้อ</h3><div class="promo-chips" id="pz-period"></div><div class="promo-range"><fieldset><legend>เริ่มต้น</legend><input type="date" aria-label="วันที่เริ่มต้น" id="pz-start-day"><input type="time" aria-label="เวลาเริ่มต้น" id="pz-start-clock"><input type="hidden" id="pz-start"></fieldset><fieldset><legend>สิ้นสุด</legend><input type="date" aria-label="วันที่สิ้นสุด" id="pz-end-day"><input type="time" aria-label="เวลาสิ้นสุด" id="pz-end-clock"><input type="hidden" id="pz-end"></fieldset></div></section>
+    <section class="promo-section"><h3>ช่องทางที่เข้าร่วม</h3><p>เว้นว่างเพื่อรวมทุกช่องทาง</p><div id="pz-sources" class="pz-chips"></div>
       <div class="pz-addrow"><input type="text" id="pz-source-new" placeholder="เพิ่มช่องทางเอง เช่น LIVE, TikTok Shop" autocomplete="off"><button class="btn secondary" id="pz-source-add">+ เพิ่ม</button></div>
-      <div class="muted" style="font-size:11.5px;margin:-6px 0 10px">ไม่ติ๊กช่องทางเลย = ไม่จำกัดช่องทาง</div>
-
-      <button class="btn secondary" id="pz-load-more" style="width:100%;margin-bottom:10px">🔄 ดึงรายชื่อไลฟ์/สินค้าจากออเดอร์ย้อนหลัง 7 วัน</button>
-      <div id="pz-count" class="pz-count"></div>
-      <div class="row">
-        <button class="btn secondary" id="pz-cancel">ยกเลิก</button>
-        <button class="btn" id="pz-save">บันทึก</button>
+      </section>
+    <section class="promo-section"><h3>ไลฟ์ที่เข้าร่วม</h3><div id="pz-creators" class="pz-chips"></div>
+      <div class="pz-addrow"><input type="text" id="pz-creator-new" placeholder="เพิ่มชื่อไลฟ์เอง เช่น maphway8" autocomplete="off"><button class="btn secondary" id="pz-creator-add">+ เพิ่ม</button></div>
+      </section>
+    <section class="promo-section"><h3>สินค้าที่ร่วมลุ้นรางวัล</h3><p>เลือกไลฟ์หรือสินค้าอย่างน้อยหนึ่งรายการ</p><div id="pz-products" class="pz-chips"></div><select hidden id="pz-product-select"></select><button hidden id="pz-product-add"></button><details class="promo-catalog" id="pz-catalog"><summary>เลือกสินค้าเพิ่มเติม</summary><input type="search" aria-label="ค้นหาสินค้า" placeholder="ค้นหาชื่อสินค้า หรือ SKU"><div class="promo-results"></div><button type="button" class="btn secondary promo-more">แสดงเพิ่ม</button></details></section>
+    <button class="btn secondary" id="pz-load-more" style="width:100%;margin-bottom:10px">🔄 ดึงรายชื่อไลฟ์/สินค้าจากออเดอร์ย้อนหลัง 7 วัน</button>
+      </div><footer><div id="pz-count"></div></footer><div class="row promo-actions"><button class="btn secondary" id="pz-cancel">ยกเลิก</button><button class="btn" id="pz-save">บันทึก</button>
       </div>
     </div>
   </div>
@@ -4861,6 +4866,7 @@ function prizeRenderChips(){
   prodSel.innerHTML = '<option value="">— เลือกสินค้าจากรายการในระบบ —</option>' +
     d.knownProducts.map(p => `<option value="${esc(p.code)}">${esc(p.name)} (${esc(p.code)})</option>`).join('');
 
+  promoProducts('pz');
   prodWrap.querySelectorAll('[data-pzdelprod]').forEach(btn => {
     btn.onclick = () => {
       const c = btn.dataset.pzdelprod;
@@ -4928,6 +4934,7 @@ function openPrizeModal(){
   document.getElementById('pz-source-new').value = '';
   prizeRenderChips();
   prizeRenderCount();
+  promoOpen('pz');
   document.getElementById('prize-modal').classList.add('show');
   refreshPrintCodes().then(() => {
     if(document.getElementById('prize-modal').classList.contains('show')){
@@ -5052,6 +5059,7 @@ function bgOrderedItems(o){
 function bgRenderItem(){
   const g = State.bulkGift.item;
   document.getElementById('bg-item').textContent = g ? '🎁 ' + (g.name || g.code) + '  (' + g.code + ')' : 'ยังไม่ได้เลือกของแถม';
+  if(g){const thumb=document.createElement('span');thumb.className='promo-thumb';thumb.textContent='📦';document.getElementById('bg-item').prepend(thumb);promoThumb(thumb,g.code);}
 }
 function bgRenderList(){
   const list = bgFiltered();
@@ -5118,6 +5126,7 @@ function openBulkGiftModal(){
   document.getElementById('bg-qty').value = 1;
   bgRenderItem();
   bgRenderList();
+  promoOpen('bg');
   document.getElementById('bulkgift-modal').classList.add('show');
 }
 async function bgApplyGift(){
@@ -8725,6 +8734,107 @@ const ShippingAudit=(()=>{
   wireVerifyList=function(){previousWire();paint();loadCache();};
   return {report,rowUnits,normalized,resolve,checked,refresh,paint};
 })();
+
+</script>
+<script>
+const promoEl=id=>document.getElementById(id);
+function promoButton(text, click, selected){
+  const b=document.createElement('button');
+  b.type='button'; b.textContent=text; b.onclick=click;
+  if(selected!==undefined) b.setAttribute('aria-pressed',String(selected));
+  return b;
+}
+function promoOpen(p){
+  const day=State.date || todayStr();
+  const renderRange=()=>{
+    for(const k of ['start','end']){
+      const id=p+'-'+k, [d,t]=promoEl(id).value.split('T');
+      promoEl(id+'-day').value=d || '';
+      promoEl(id+'-clock').value=t || '';
+      const update=()=>{
+        const date=promoEl(id+'-day'), clock=promoEl(id+'-clock');
+        if(clock.value && !date.value) date.value=day;
+        if(date.value && !clock.value) clock.value=k==='start'?'00:00':'23:59';
+        promoEl(id).value=date.value && clock.value ? date.value+'T'+clock.value : '';
+        promoEl(id).dispatchEvent(new Event('change'));
+        renderRange();
+      };
+      promoEl(id+'-day').onchange=()=>{
+        if(!promoEl(id+'-day').value) promoEl(id+'-clock').value='';
+        update();
+      };
+      promoEl(id+'-clock').onchange=update;
+    }
+    const presets=[['ทั้งวัน '+fmtDateTH(day),'00:00','23:59'],['ช่วงเช้า','00:00','11:59'],['ช่วงบ่าย–ค่ำ','12:00','23:59'],['ล้างเวลา','','']];
+    promoEl(p+'-period').replaceChildren(...presets.map(([label,start,end])=>{
+      const a=start?day+'T'+start:'', b=end?day+'T'+end:'';
+      return promoButton(label,()=>{
+        promoEl(p+'-start').value=a; promoEl(p+'-end').value=b;
+        promoEl(p+'-end').dispatchEvent(new Event('change')); renderRange();
+      },promoEl(p+'-start').value===a && promoEl(p+'-end').value===b);
+    }));
+  };
+  renderRange();
+  const box=promoEl(p+'-catalog');
+  box.open=false; box.querySelector('input').value=''; box.dataset.limit='8';
+  box.ontoggle=()=>promoProducts(p);
+  box.querySelector('input').oninput=()=>{box.dataset.limit='8';promoProducts(p);};
+  box.querySelector('.promo-more').onclick=()=>{box.dataset.limit=String(Number(box.dataset.limit)+8);promoProducts(p);};
+  if(p==='bg'){
+    for(const id of ['bg-channel','bg-creator']){
+      const select=promoEl(id);
+      const draw=()=>promoEl(id+'-options').replaceChildren(...Array.from(select.options,opt=>promoButton(
+        !opt.value && select.options.length===1 && id==='bg-creator'?'ทุกไลฟ์ · ไม่มีชื่อไลฟ์ในออเดอร์':opt.textContent,
+        ()=>{select.value=opt.value;select.dispatchEvent(new Event('change'));draw();},opt.value===select.value)));
+      draw();
+    }
+  }
+  promoProducts(p);
+  box.closest('.modal-card').querySelector('.promo-body').scrollTop=0;
+}
+const promoImageRequests=new Map();
+function promoThumb(slot,code){
+  const show=url=>{
+    if(!url || !slot.isConnected) return;
+    const img=document.createElement('img');img.alt='';img.src=url;
+    img.onerror=()=>{slot.textContent='📦';};slot.replaceChildren(img);
+  };
+  if(code in State.photoCache){show(State.photoCache[code]);return;}
+  if(!promoImageRequests.has(code)) promoImageRequests.set(code,getPhotoForCode(code).catch(()=>null).finally(()=>promoImageRequests.delete(code)));
+  promoImageRequests.get(code).then(show);
+}
+function promoProducts(p){
+  const box=promoEl(p+'-catalog'), select=promoEl(p==='bg'?'bg-sku':'pz-product-select');
+  if(p==='bg') box.querySelector('summary').textContent=select.selectedOptions[0]?.textContent || 'ทุกสินค้า';
+  if(!box.open) return;
+  const search=box.querySelector('input').value.trim().toLowerCase();
+  const options=Array.from(select.options).filter(opt=>(opt.value || p==='bg') && opt.textContent.toLowerCase().includes(search));
+  const grid=box.querySelector('.promo-results'), limit=Number(box.dataset.limit)||8;
+  grid.replaceChildren();
+  for(const opt of options.slice(0,limit)){
+    const active=p==='bg'?opt.value===select.value:State.prizeDraft.products.some(code=>normHandle(code)===normHandle(opt.value));
+    const b=promoButton('',()=>{
+      if(p==='bg'){
+        select.value=opt.value; select.dispatchEvent(new Event('change')); box.open=false;
+        promoProducts(p); box.querySelector('summary').focus();
+      }else{
+        if(active){
+          State.prizeDraft.products=State.prizeDraft.products.filter(code=>normHandle(code)!==normHandle(opt.value));
+          prizeRenderChips();prizeRenderCount();
+        }else{select.value=opt.value;prizeAddProduct();}
+        Array.from(grid.children).find(row=>row.dataset.code===opt.value)?.focus();
+      }
+    },active);
+    b.dataset.code=opt.value;
+    const thumb=document.createElement('span'), name=document.createElement('span');
+    thumb.className='promo-thumb';thumb.textContent=opt.value?'📦':'▦';thumb.setAttribute('aria-hidden','true');
+    name.textContent=opt.textContent;
+    b.append(thumb,name); grid.append(b);
+    if(opt.value) promoThumb(thumb,opt.value);
+  }
+  if(!options.length) grid.textContent='ไม่พบสินค้าที่ตรงกับคำค้น';
+  box.querySelector('.promo-more').hidden=options.length<=limit;
+}
 
 </script>
 </body>
