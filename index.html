@@ -6300,7 +6300,9 @@ State.apiFilterState = {
   start: '',
   end: '',
   creator: '',
+  liveTitle: '',
   sku: '',
+  liveIds: '',
   minQty: 1
 };
 
@@ -6355,11 +6357,79 @@ async function fetchApiOrdersForPrintView(autoSyncToQueue = false){
   }
 }
 
+// Detect only explicit order-channel evidence; an unknown channel is not Video.
+function apiPrintChannelLabel(value){
+  if(typeof value !== 'string') return '';
+  const label = value.trim().toUpperCase().replace(/[\s-]+/g, '_');
+  if(['LIVE','LIVESTREAM','LIVE_STREAM','LIVE_SHOPPING','LIVE_ROOM','LIVE_ORDER','ไลฟ์','ไลฟ์สด'].includes(label)) return 'LIVE';
+  if(['VIDEO','VIDEOS','SHORT_VIDEO','VIDEO_ORDER'].includes(label)) return 'VIDEO';
+  if(['PRODUCT_CARD','PRODUCT_CARDS','SHOWCASE','SHOP_TAB','SHOP','SEARCH','MALL','STOREFRONT'].includes(label)) return 'OTHER';
+  return '';
+}
+
+function apiPrintOrderChannel(ao, items, creator, verifiedLive){
+  const fields = ['order_channel','order_source','channel','channel_type','content_type','source_type','source_channel','sale_channel','sales_channel','source','order_type',
+    'orderChannel','orderSource','channelType','contentType','sourceType','salesChannel','orderType'];
+  const details = ['attribution','content_info','order_source_info','source_info','channel_info','creator_info','affiliate_info','orderSourceInfo','contentInfo'];
+  const getLabels = obj => {
+    const labels = fields.flatMap(key => {
+      const v = obj?.[key];
+      return [v, v?.type, v?.name, v?.channel, v?.content_type];
+    });
+    for(const key of details){
+      const v = obj?.[key];
+      if(v && typeof v === 'object') labels.push(v.type, v.name, ...fields.flatMap(field => [v[field], v[field]?.type, v[field]?.name]));
+    }
+    const found = labels.map(apiPrintChannelLabel).filter(Boolean);
+    const liveId = [obj?.live_id, obj?.live_room_id, obj?.livestream_id, obj?.liveId, obj?.liveRoomId]
+      .some(v => (typeof v === 'string' || Number.isSafeInteger(v)) && /^[1-9]\d*$/.test(String(v).trim()));
+    if(liveId) found.push('LIVE');
+    return found;
+  };
+  const choose = labels => {
+    const set = new Set(labels);
+    if(set.has('LIVE') && set.has('VIDEO')) return '';
+    return set.has('LIVE') ? 'LIVE' : set.has('VIDEO') ? 'VIDEO' : set.has('OTHER') ? 'OTHER' : '';
+  };
+  const orderLabels = getLabels(ao);
+  if(orderLabels.length) return choose(orderLabels);
+  const itemLabels = items.flatMap(getLabels);
+  if(itemLabels.length) return choose(itemLabels);
+  return verifiedLive || creator ? 'LIVE' : ''; // Legacy handle or verified Seller Center order number.
+}
+
+function apiPrintCreatorTerms(ao, items){
+  const fields = o => [o.creator_username, o.creator_handle, o.creator_nickname, o.creator_display_name, o.creator_name,
+    o.creatorUsername, o.creatorHandle, o.creatorNickname, o.creatorDisplayName, o.creatorName,
+    o.creator_info?.username, o.creator_info?.handle, o.creator_info?.nickname, o.creator_info?.display_name, o.creator_info?.name,
+    o.creator?.username, o.creator?.handle, o.creator?.nickname, o.creator?.display_name, o.creator?.name];
+  return [ao, ...items].flatMap(fields).filter(v => typeof v === 'string' && v.trim()).map(v => v.trim());
+}
+
+function apiPrintCreator(ao, items){
+  return apiPrintCreatorTerms(ao, items)[0] || '';
+}
+
+function apiPrintLiveTitles(ao, items){
+  return [ao, ...items].flatMap(o => [
+    o.live_title, o.livestream_title, o.live_stream_title, o.live_room_title, o.live_name, o.liveTitle, o.liveRoomTitle,
+    o.live_info?.title, o.live_info?.name, o.live_room?.title, o.livestream?.title,
+    apiPrintChannelLabel(o.content_type ?? o.content_info?.type) === 'LIVE' ? o.content_info?.title : ''
+  ]).filter(v => typeof v === 'string' && v.trim()).map(v => v.trim());
+}
+
+function apiPrintSearchText(value){
+  return String(value || '').normalize('NFC').trim().toLowerCase().replace(/^@+/, '');
+}
+
 function applyApiPrintFilters(shouldRender = true){
   const f = State.apiFilterState;
   const ch = (f.channel || '').trim().toUpperCase();
-  const creator = (f.creator || '').trim().toLowerCase();
+  const creator = apiPrintSearchText(f.creator);
+  const liveTitle = apiPrintSearchText(f.liveTitle);
   const sku = (f.sku || '').trim().toLowerCase();
+  const skuTerms = sku.split(/[,;\n]+/).map(term => term.trim()).filter(Boolean);
+  const verifiedLiveIds = new Set((f.liveIds || '').match(/\b\d{15,25}\b/g) || []);
   const minQty = Math.max(1, parseInt(f.minQty) || 1);
   const stDT = parseCfgDT(f.start);
   const enDT = parseCfgDT(f.end);
@@ -6378,18 +6448,18 @@ function applyApiPrintFilters(shouldRender = true){
     const totalQty = lineItems.reduce((s, li) => s + (parseInt(li.quantity || li.count) || 1), 0);
     if(totalQty < minQty) return false;
 
-    const orderCreator = String(ao.creator_username || ao.creator_handle || lineItems[0]?.creator_username || '').toLowerCase();
-    const isLive = Boolean(orderCreator) || String(ao.order_type || '').toUpperCase().includes('LIVE');
+    const orderCreators = apiPrintCreatorTerms(ao, lineItems);
+    const orderChannel = apiPrintOrderChannel(ao, lineItems, orderCreators[0], verifiedLiveIds.has(oid));
+    if(ch && orderChannel !== ch) return false;
+    if(creator && !orderCreators.some(value => apiPrintSearchText(value).includes(creator))) return false;
+    if(liveTitle && (orderChannel !== 'LIVE' || !apiPrintLiveTitles(ao, lineItems).some(value => apiPrintSearchText(value).includes(liveTitle)))) return false;
 
-    if(ch === 'LIVE' && !isLive) return false;
-    if(ch === 'VIDEO' && isLive) return false;
-    if(creator && !orderCreator.includes(creator)) return false;
-
-    if(sku){
-      const hit = lineItems.some(li =>
-        String(li.seller_sku || li.sku_id || '').toLowerCase().includes(sku) ||
-        String(li.product_name || li.sku_name || '').toLowerCase().includes(sku)
-      );
+    if(skuTerms.length){
+      const hit = lineItems.some(li => skuTerms.some(term => {
+        const codes = [li.seller_sku, li.sellerSku, li.sku_id].map(value => String(value ?? '').trim().toLowerCase());
+        if(/^p\d+$/i.test(term)) return codes.includes(term);
+        return [...codes, li.product_name, li.sku_name].some(value => String(value ?? '').toLowerCase().includes(term));
+      }));
       if(!hit) return false;
     }
     return true;
@@ -6416,11 +6486,12 @@ function renderApiPrintDOM(){
   const main = document.getElementById('main');
   const f = State.apiFilterState;
   const list = State.apiOrdersFiltered;
+  const verifiedLiveIds = new Set((f.liveIds || '').match(/\b\d{15,25}\b/g) || []);
   const unshippedCount = State.apiOrdersAll.filter(o => o.status === 'AWAITING_SHIPMENT').length;
   const collectionCount = State.apiOrdersAll.filter(o => o.status === 'AWAITING_COLLECTION').length;
   const newTabCount = State.apiOrdersAll.filter(o => !State.apiPrintedIds.has(String(o.id || o.order_id))).length;
   const printedTabCount = State.apiOrdersAll.filter(o => State.apiPrintedIds.has(String(o.id || o.order_id))).length;
-  const hasActiveFilter = Boolean(f.channel || f.start || f.end || f.creator || f.sku || (f.minQty && f.minQty > 1));
+  const hasActiveFilter = Boolean(f.channel || f.start || f.end || f.creator || f.liveTitle || f.sku || (f.minQty && f.minQty > 1));
 
   const filterPanelHtml = State.apiFilterOpen ? `
     <div class="card" style="background:#f8f6fe;border:1.5px solid var(--accent-soft);margin-bottom:14px">
@@ -6446,9 +6517,18 @@ function renderApiPrintDOM(){
         <div><label>ถึง (วัน/เวลา)</label><input type="datetime-local" id="ap-end" value="${esc(f.end)}"></div>
       </div>
       <div class="row">
-        <div><label>ไลฟ์ของ (Creator Handle)</label><input type="text" id="ap-creator" value="${esc(f.creator)}" placeholder="เช่น maphway8"></div>
-        <div><label>สินค้า (SKU หรือชื่อสินค้า)</label><input type="text" id="ap-sku" value="${esc(f.sku)}" placeholder="เช่น P0012"></div>
+        <div><label for="ap-creator">ชื่อครีเอเตอร์หรือ @ชื่อบัญชี</label><input type="text" id="ap-creator" value="${esc(f.creator)}" placeholder="เช่น @maphway8"></div>
+        <div><label for="ap-live-title">ชื่อไลฟ์</label><input type="text" id="ap-live-title" value="${esc(f.liveTitle || '')}" placeholder="ค้นชื่อไลฟ์บางส่วน"></div>
       </div>
+      <div class="muted" style="font-size:12px;margin:-4px 0 10px">ค้นชื่อครีเอเตอร์หรือชื่อไลฟ์ได้เมื่อข้อมูลออเดอร์มีช่องนั้น</div>
+      <div class="row">
+        <div><label>สินค้า (SKU หรือชื่อสินค้า)</label><input type="text" id="ap-sku" value="${esc(f.sku)}" placeholder="เช่น P0029, P0030"></div>
+      </div>
+      ${f.channel === 'LIVE' ? `<div style="margin-bottom:10px">
+        <label for="ap-live-ids">เลขออเดอร์ LIVE ที่ยืนยันจาก Seller Center (ถ้ามี)</label>
+        <input type="text" id="ap-live-ids" value="${esc(f.liveIds || '')}" placeholder="วางเฉพาะเลขออเดอร์ แยกด้วยช่องว่างหรือจุลภาค">
+        <div class="muted" style="font-size:12px;margin-top:4px">ใช้เฉพาะเมื่อ API ไม่มีข้อมูลช่องทาง เลขที่ใส่ยังต้องตรงกับช่วงเวลา สถานะ และสินค้าที่เลือก</div>
+      </div>` : ''}
       <div class="row" style="align-items:flex-end">
         <div><label>จำนวนชิ้นรวมขั้นต่ำ</label><input type="number" id="ap-min-qty" min="1" value="${f.minQty||1}"></div>
         <div style="display:flex;gap:6px;margin-bottom:10px">
@@ -6468,7 +6548,9 @@ function renderApiPrintDOM(){
     const isWaitShip = ao.status === 'AWAITING_SHIPMENT';
     const dtStr = ao.create_time ? new Date(ao.create_time * 1000).toLocaleString('th-TH',{day:'2-digit',month:'2-digit',year:'2-digit',hour:'2-digit',minute:'2-digit'}) : '-';
     const lineItems = ao.line_items || ao.item_list || [];
-    const cr = ao.creator_username || ao.creator_handle || lineItems[0]?.creator_username || '';
+    const cr = apiPrintCreator(ao, lineItems);
+    const channel = apiPrintOrderChannel(ao, lineItems, cr, verifiedLiveIds.has(oid));
+    const liveTitle = channel === 'LIVE' ? apiPrintLiveTitles(ao, lineItems)[0] : '';
     const trk = ao.tracking_number || ao.packages?.[0]?.tracking_number || '';
     const siblingIds = oidToGroup[oid] || null;
     const addrText = ao.recipient_address?.full_address || '';
@@ -6485,7 +6567,7 @@ function renderApiPrintDOM(){
           <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
             <span class="oid">${esc(oid)}</span>
             <span class="pill ${isWaitShip?'progress':'done'}">${isWaitShip?'รอจัดส่ง (ยังไม่กดรับ)':'รอเข้ารับ (กดรับแล้ว)'}</span>
-            ${cr ? `<span class="bg-live" style="background:#ef4444;color:#fff;font-size:11px;font-weight:700;padding:1px 7px;border-radius:6px">LIVE ${esc(cr)}</span>` : ''}
+            ${channel === 'LIVE' ? `<span class="bg-live" style="background:#ef4444;color:#fff;font-size:11px;font-weight:700;padding:1px 7px;border-radius:6px">LIVE${cr ? ' ' + esc(cr) : ''}${liveTitle ? ' · ' + esc(liveTitle) : ''}</span>` : ''}
             ${siblingIds ? `<span style="background:#ede8fc;color:#5636d3;border:1px solid #c8bce8;font-size:11px;font-weight:800;padding:1px 8px;border-radius:6px">🔗 ที่อยู่เดียวกัน (${siblingIds.length} ออเดอร์)</span>` : ''}
           </div>
           <div class="cust" style="margin-top:3px">👤 ${esc(ao.recipient_address?.name || ao.buyer_email || 'ลูกค้า TikTok')} · 🕒 ${dtStr}</div>
@@ -6495,7 +6577,7 @@ function renderApiPrintDOM(){
         </div>
       </label>
     `;
-  }).join('') : `<div class="empty"><div class="big">${State.apiPrintTab==='new'?'🎉':'📭'}</div>${State.apiPrintTab==='new'?'ไม่มีออเดอร์ใหม่ค้างพิมพ์แล้ว!':'ยังไม่มีรายการออเดอร์ในแถบพิมพ์แล้ว'}<br><span class="muted" style="font-size:13px">${State.apiPrintTab==='new'?'ออเดอร์ที่พิมพ์ไปแล้วจะย้ายไปอยู่ในแถบ "✅ ส่งพิมพ์แล้ว" ด้านบน':'กดปุ่ม "🔄 รีเฟรชออเดอร์ล่าสุด" ด้านบนเพื่อดึงข้อมูลใหม่จาก TikTok'}</span></div>`;
+  }).join('') : `<div class="empty"><div class="big">${State.apiPrintTab==='new'?'🎉':'📭'}</div>${hasActiveFilter ? 'ไม่พบออเดอร์ที่ตรงกับตัวกรอง' : (State.apiPrintTab==='new'?'ไม่มีออเดอร์ใหม่ค้างพิมพ์แล้ว!':'ยังไม่มีรายการออเดอร์ในแถบพิมพ์แล้ว')}<br><span class="muted" style="font-size:13px">${f.channel === 'LIVE' ? 'ถ้า Seller Center มีป้าย LIVE แต่ไม่ขึ้นที่นี่ ให้วางเลขออเดอร์ที่ยืนยันแล้วในตัวกรอง แล้วกดดึงข้อมูลใหม่หากยังไม่มีรายการในช่วงนั้น' : (hasActiveFilter ? 'ลองตรวจช่วงเวลา หรือกดดึงข้อมูลใหม่หลังเปลี่ยนวันที่' : (State.apiPrintTab==='new'?'ออเดอร์ที่พิมพ์ไปแล้วจะย้ายไปอยู่ในแถบ "✅ ส่งพิมพ์แล้ว" ด้านบน':'กดปุ่ม "🔄 รีเฟรชออเดอร์ล่าสุด" ด้านบนเพื่อดึงข้อมูลใหม่จาก TikTok'))}</span></div>`;
 
   main.innerHTML = `
     <div class="hero-banner" style="background:linear-gradient(135deg, #00997a 0%, #007a60 100%)">
@@ -6571,11 +6653,25 @@ function wireApiPrintDOM(){
     document.getElementById('ap-channel').onchange = (e) => { State.apiFilterState.channel = e.target.value; applyApiPrintFilters(true); };
     document.getElementById('ap-start').onchange = (e) => { State.apiFilterState.start = e.target.value; applyApiPrintFilters(true); };
     document.getElementById('ap-end').onchange = (e) => { State.apiFilterState.end = e.target.value; applyApiPrintFilters(true); };
-    document.getElementById('ap-creator').oninput = (e) => { State.apiFilterState.creator = e.target.value; applyApiPrintFilters(false); updateApListOnly(); };
-    document.getElementById('ap-sku').oninput = (e) => { State.apiFilterState.sku = e.target.value; applyApiPrintFilters(false); updateApListOnly(); };
+    const bindTextFilter = (id, key) => {
+      const input = document.getElementById(id);
+      if(!input) return;
+      const refresh = (e) => {
+        if(e.isComposing) return;
+        State.apiFilterState[key] = input.value;
+        applyApiPrintFilters(false);
+        updateApListOnly();
+      };
+      input.oninput = refresh;
+      input.oncompositionend = refresh;
+    };
+    bindTextFilter('ap-creator', 'creator');
+    bindTextFilter('ap-live-title', 'liveTitle');
+    bindTextFilter('ap-live-ids', 'liveIds');
+    bindTextFilter('ap-sku', 'sku');
     document.getElementById('ap-min-qty').oninput = (e) => { State.apiFilterState.minQty = e.target.value; applyApiPrintFilters(false); updateApListOnly(); };
     document.getElementById('ap-reset-filter').onclick = () => {
-      State.apiFilterState = { status: 'ALL_UNSHIPPED', channel: '', start: '', end: '', creator: '', sku: '', minQty: 1 };
+      State.apiFilterState = { status: 'ALL_UNSHIPPED', channel: '', start: '', end: '', creator: '', liveTitle: '', sku: '', liveIds: '', minQty: 1 };
       applyApiPrintFilters(true);
     };
     document.getElementById('ap-refetch-btn').onclick = () => fetchApiOrdersForPrintView(false);
@@ -6662,10 +6758,18 @@ function wireApiPrintDOM(){
 }
 
 function updateApListOnly(){
-  // Helper to re-render list without losing input focus while typing in filter box
   const container = document.getElementById('ap-orders-container');
   if(!container) return;
+  const active = document.activeElement;
+  const id = active?.id;
+  const start = active?.selectionStart;
+  const end = active?.selectionEnd;
   renderApiPrintDOM();
+  const replacement = id && document.getElementById(id);
+  if(replacement){
+    replacement.focus({preventScroll:true});
+    if(typeof start === 'number' && typeof end === 'number') replacement.setSelectionRange(start, end);
+  }
 }
 
 
