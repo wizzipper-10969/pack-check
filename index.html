@@ -942,6 +942,29 @@ body.pc-scanner-open .feedback,body.pc-scanner-open .toast{z-index:1300;}
  #pz-result-list{max-height:315px}
 }
 </style>
+<style id="pc-cmd-style">
+#pc-cmd-modal [hidden]{display:none!important}
+#pc-cmd-modal .modal-card{width:min(96vw,720px);max-width:720px;max-height:91dvh;overflow:auto}
+#pc-cmd-modal header{display:flex;justify-content:space-between;align-items:flex-start;gap:14px;margin-bottom:18px}
+#pc-cmd-modal h2,#pc-cmd-modal h3{margin:0}
+#pc-cmd-modal p,#pc-cmd-modal summary{margin:5px 0 9px;font-size:13px}
+#pc-cmd-modal header button,#pc-cmd-modal .pc-cmd-examples button{width:auto;min-height:42px}
+#pc-cmd-modal textarea{display:block;box-sizing:border-box;width:100%;border:1px solid var(--border);border-radius:12px;margin:4px 0 8px;background:#faf9fd;padding:10px;font:inherit;resize:vertical}
+#pc-cmd-modal form details,#pc-cmd-show{padding:7px 10px;margin:8px 0;border-radius:12px;border:1px solid var(--border)}
+#pc-cmd-modal summary{cursor:pointer;font-weight:700}
+#pc-cmd-modal .pc-cmd-examples{display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:12px;color:var(--muted)}
+#pc-cmd-status:not(:empty){padding:9px;border-radius:8px;background:#fff3dd;color:#71430e}
+#pc-cmd-result{margin-top:14px}
+#pc-cmd-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(116px,1fr));gap:7px;margin:10px 0}
+#pc-cmd-cards>div{padding:9px;border:1px solid var(--border);background:var(--accent-soft);border-radius:10px;font-size:12px}
+#pc-cmd-cards strong{display:block;font-size:22px;color:var(--accent)}
+#pc-cmd-limits{font-size:12px;color:#71430e;line-height:1.65}
+#pc-cmd-rows{max-height:230px;overflow:auto;font-variant-numeric:tabular-nums;font-size:12px}
+#pc-cmd-rows>div{border-top:1px solid var(--border);padding:5px;overflow-wrap:anywhere}
+#pc-cmd-gift-controls label{display:flex;align-items:center;gap:8px;margin:9px 0;font-size:13px}
+#pc-cmd-gift-controls input{width:20px;height:20px;margin:0}
+#pc-cmd-print{margin-top:8px}
+</style>
 </head>
 <body>
 <div id="app">
@@ -965,6 +988,7 @@ body.pc-scanner-open .feedback,body.pc-scanner-open .toast{z-index:1300;}
         <div style="font-size:12.5px;color:var(--muted)">ระบบสแกนบาร์โค้ดเช็คสินค้าและซิงค์ออเดอร์อัจฉริยะ</div>
       </div>
       <div class="header-actions">
+        <button type="button" id="pc-cmd-badge" class="staff-badge prize-btn" title="ผู้ช่วยสั่งงาน PackCheck"><span>✦ สั่งงาน</span></button>
         <button id="prize-badge" class="staff-badge prize-btn" title="ลุ้นรางวัล">
           <svg viewBox="0 0 24 24" fill="none" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 12 20 22 4 22 4 12"/><rect x="2" y="7" width="20" height="5"/><line x1="12" y1="22" x2="12" y2="7"/><path d="M12 7H7.5a2.5 2.5 0 0 1 0-5C11 2 12 7 12 7z"/><path d="M12 7h4.5a2.5 2.5 0 0 0 0-5C13 2 12 7 12 7z"/></svg>
           <span>ลุ้นรางวัล</span>
@@ -1058,6 +1082,33 @@ body.pc-scanner-open .feedback,body.pc-scanner-open .toast{z-index:1300;}
       </div>
       <div id="bg-list" class="bg-list"></div>
       </section></div><footer><div id="bg-count"></div><div class="row"><button id="bg-cancel" class="btn secondary">ปิด</button><button id="bg-apply" class="btn">ใส่ของแถม</button></div></footer></div></div>
+<div id="pc-cmd-modal" class="modal-overlay">
+  <section class="modal-card wide" role="dialog" aria-modal="true" aria-labelledby="pc-cmd-title">
+    <header><div><h2 id="pc-cmd-title">ผู้ช่วยสั่งงาน PackCheck</h2><p>คัดออเดอร์จากคำสั่งภาษาไทย ตรวจรายการก่อนทำงานจริง</p></div>
+      <button type="button" id="pc-cmd-close" class="btn secondary" aria-label="ปิด">ปิด</button></header>
+    <form id="pc-cmd-form">
+      <label for="pc-cmd-text">คำสั่งงาน</label>
+      <textarea id="pc-cmd-text" rows="3" maxlength="450" required placeholder="พิมพ์ใบปะหน้า LIVE วันที่ 13/12/2026 เวลา 21:37 ถึง 22:00 SKU P0027 แถม P0002 1 ชิ้นต่อชิ้น"></textarea>
+      <div class="pc-cmd-examples"><button type="button" id="pc-cmd-example" class="btn secondary">ใส่คำสั่งตัวอย่าง</button><span>ใช้รหัส SKU ระบุวันสั่งและเวลาไทย</span></div>
+      <details><summary>มีหลักฐาน LIVE จาก Seller Center</summary>
+        <p>วางเฉพาะเลขออเดอร์ที่ตรวจแล้วว่า SKU ที่สั่งมาจาก LIVE หากข้อมูลในแอปขัดแย้ง ระบบจะไม่ใช้เลขที่วางทับข้อมูลเดิม</p>
+        <textarea id="pc-cmd-proof" rows="2" maxlength="12000" placeholder="เลขออเดอร์ แยกบรรทัด" aria-label="เลขออเดอร์ LIVE ที่ตรวจแล้ว"></textarea>
+      </details>
+      <button type="submit" id="pc-cmd-preview" class="btn">ค้นหาและตรวจรายการ</button>
+    </form>
+    <p id="pc-cmd-status" role="status"></p>
+    <section id="pc-cmd-result" hidden aria-labelledby="pc-cmd-result-title">
+      <h3 id="pc-cmd-result-title">สรุปก่อนทำงาน</h3><p id="pc-cmd-scope"></p>
+      <div id="pc-cmd-cards"></div><div id="pc-cmd-limits"></div>
+      <details id="pc-cmd-show"><summary>ดูเลขออเดอร์ในแผน</summary><div id="pc-cmd-rows"></div></details>
+      <div id="pc-cmd-gift-controls" hidden>
+        <label><input id="pc-cmd-check" type="checkbox"> ยืนยันรายการและจำนวนของแถมตามสรุปนี้</label>
+        <button type="button" id="pc-cmd-gift" class="btn" disabled>บันทึกของแถม</button>
+      </div>
+      <button type="button" id="pc-cmd-print" class="btn secondary" hidden>เปิดรายการที่เลือกแล้วในหน้าพิมพ์</button>
+    </section>
+  </section>
+</div>
   <div id="prize-modal" class="modal-overlay">
     <div class="modal-card wide" role="dialog" aria-modal="true" aria-labelledby="pz-title">
       <header class="pz-next-head"><div><h2 id="pz-title">ลุ้นรางวัล</h2><p>ตั้งเงื่อนไขและตรวจรายชื่อก่อนบันทึก</p></div><label class="pz-switch"><input type="checkbox" id="pz-enabled"> เปิดใช้งานแคมเปญ</label></header>
@@ -2454,7 +2505,7 @@ function renderStaffList(){
 
 function wireStaffList(){
   const reprintPending=document.getElementById("reprint-unpacked-btn");
-  if(reprintPending)reprintPending.onclick=openUnpackedReprint;
+  if(reprintPending)reprintPending.onclick=()=>openUnpackedReprint();
   const orderScanInput = document.getElementById('order-scan-input');
   if(orderScanInput){
     orderScanInput.onkeydown = (e) => {
@@ -6620,8 +6671,8 @@ async function fetchApiOrdersForPrintView(autoSyncToQueue = false){
     const params = new URLSearchParams({ status: st });
     const stDT = parseCfgDT(State.apiFilterState.start);
     const enDT = parseCfgDT(State.apiFilterState.end);
-    if(stDT) params.set('start_time', Math.floor(stDT.getTime() / 1000));
-    if(enDT) params.set('end_time', Math.floor((enDT.getTime() + 59999) / 1000));
+    if(stDT) params.set('start_time', Math.floor(prizeBkkMs(stDT) / 1000));
+    if(enDT) params.set('end_time', Math.floor((prizeBkkMs(enDT) + 59999) / 1000));
 
     const res = await fetch(`${TIKTOK_WORKER_URL}/api/orders?${params.toString()}`);
     const json = await res.json();
@@ -6757,8 +6808,8 @@ function applyApiPrintFilters(shouldRender = true){
     if(State.apiPrintTab === 'printed' && !isPrinted) return false;
 
     const createMs = (ao.create_time || 0) * 1000;
-    if(stDT && createMs < stDT.getTime()) return false;
-    if(enDT && createMs > enDT.getTime() + 59999) return false;
+    if(stDT && createMs < prizeBkkMs(stDT)) return false;
+    if(enDT && createMs > prizeBkkMs(enDT) + 59999) return false;
 
     const lineItems = apiPrintLineItems(ao);
     const totalQty = lineItems.reduce((s, li) => s + (parseInt(li.quantity || li.count) || 1), 0);
@@ -6862,7 +6913,7 @@ function renderApiPrintDOM(){
     const oid = String(ao.id || ao.order_id);
     const checked = State.apiOrdersPicked.has(oid);
     const isWaitShip = ao.status === 'AWAITING_SHIPMENT';
-    const dtStr = ao.create_time ? new Date(ao.create_time * 1000).toLocaleString('th-TH',{day:'2-digit',month:'2-digit',year:'2-digit',hour:'2-digit',minute:'2-digit'}) : '-';
+    const dtStr = ao.create_time ? new Date(ao.create_time * 1000).toLocaleString('th-TH',{timeZone:'Asia/Bangkok',day:'2-digit',month:'2-digit',year:'2-digit',hour:'2-digit',minute:'2-digit'}) : '-';
     const lineItems = apiPrintLineItems(ao);
     const attr = apiPrintAttribution(ao, lineItems, verifiedLiveIds.has(oid));
     const channel = attr.channel;
@@ -9304,6 +9355,325 @@ function promoProducts(p){
   box.querySelector('.promo-more').hidden=options.length<=limit;
 }
 
+</script>
+<script id="pc-cmd-script">
+/* PackCheck command assistant: fixed workflow, no model, no external command sharing */
+const pcCmdEl = id => document.getElementById('pc-cmd-'+id);
+const pcCmdState={busy:false,plan:null};
+function pcCmdDay(n=0, now=Date.now()){
+  return new Date(now+(7+24*n)*3600000).toISOString().slice(0,10);
+}
+function pcCmdDate(raw, now){
+  if(raw==='วันนี้') return pcCmdDay(0,now);
+  if(raw==='เมื่อวาน') return pcCmdDay(-1,now);
+  const m=raw.match(/^(?:(\d{4})-(\d{2})-(\d{2})|(\d{1,2})[/-](\d{1,2})[/-](\d{4}))$/);
+  if(!m) throw Error('ใส่วันที่เต็ม เช่น 13/12/2026 หรือใช้คำว่า เมื่อวาน');
+  let y=Number(m[1]||m[6]); if(y>=2400) y-=543;
+  const mo=Number(m[2]||m[5]), d=Number(m[3]||m[4]);
+  const dt=new Date(Date.UTC(y,mo-1,d));
+  if(y<2000||y>2100||dt.getUTCMonth()+1!==mo||dt.getUTCDate()!==d) throw Error('วันที่ไม่ถูกต้อง');
+  return dt.toISOString().slice(0,10);
+}
+function pcCmdParse(txt, now=Date.now()){
+  let s=String(txt).normalize('NFC').trim().replace(/[๐-๙]/g,v=>String(v.charCodeAt(0)-3664)).replace(/\s+/g,' ');
+  s=s.replace(/^(?:ช่วย|ขอให้)\s*/,'').replace(/\s*(?:หน่อย|ครับ|ค่ะ|ด้วย)[.!]?$/,'').trim();
+  if(/ไม่(?:ต้อง|เอา|พิมพ์|ปริ้?น|แถม|รวม)|ยกเลิก|ยกเว้น|นอกจาก|เฉพาะที่แพ็ค|พิมพ์ซ้ำ|พิมพ์ใหม่|\b(?:or|except|not)\b/i.test(s)) throw Error('คำสั่งแบบยกเว้นหรือพิมพ์ซ้ำยังไม่รองรับ กรุณาใช้เมนูเดิม');
+  const verb=s.match(/^(?:(?:พิมพ์|ปริ๊นท์|ปริ้นท์|ปริ้น|ปรินต์|print)(?:\s*(?:ใบปะหน้า|ออเดอร์|คำสั่งซื้อ|TikTok|จาก))*)/i);
+  const print=!!verb;
+  if(verb) s=s.slice(verb[0].length).trim();
+  const giftLead=s.match(/^(?:เพิ่ม|ใส่|ให้)?\s*ของแถม\s+(?:SKU\s*)?([a-z][a-z0-9_-]*\d[a-z0-9_-]*)\s+(\d+)\s*ชิ้น\s*ต่อ\s*(ชิ้น|ออเดอร์|ใบ)\s*(?:ให้(?:กับ)?|สำหรับ|ใน|ของ)?\s*/i);
+  if(giftLead) s=s.slice(giftLead[0].length).trim();
+  const giftTail=s.match(/\s*(?:โดย)?\s*(?:ให้(?:ของ)?แถม|พร้อมแถม|และแถม|แถม|เพิ่มของแถม|ใส่ของแถม)\s*(?:SKU\s*)?([a-z][a-z0-9_-]*\d[a-z0-9_-]*)\s+(\d+)\s*ชิ้น\s*ต่อ\s*(ชิ้น|ออเดอร์|ใบ)\s*$/i);
+  if(giftLead&&giftTail) throw Error('ระบุของแถมทีละหนึ่ง SKU ต่อคำสั่ง');
+  const g=giftLead||giftTail;
+  if(giftTail) s=s.slice(0,giftTail.index).trim();
+  if(!g&&!print) throw Error('ขึ้นต้นด้วย “พิมพ์ใบปะหน้า” หรือ “ใส่ของแถม P0002 1 ชิ้นต่อออเดอร์”');
+  const gm=g?{code:g[1].toUpperCase(),qty:Number(g[2]),unit:g[3]==='ชิ้น'?'unit':'order'}:null;
+  if(gm&&(!Number.isInteger(gm.qty)||gm.qty<1||gm.qty>99)) throw Error('จำนวนของแถมต้องอยู่ระหว่าง 1–99 ชิ้นต่อหน่วย');
+  const dates='(?:วันนี้|เมื่อวาน|\\d{4}-\\d{2}-\\d{2}|\\d{1,2}[/-]\\d{1,2}[/-]\\d{4})';
+  const rule=new RegExp('^(?:(?:ออเดอร์|คำสั่งซื้อ)\\s*)?(?:(?:ที่สั่ง|ที่ซื้อ|สั่งซื้อ|สั่ง)\\s*)?(?:(?:จาก|เฉพาะ)\\s*)?(LIVE|ไลฟ์สด|ไลฟ์|ทุกช่องทาง)?\\s*(?:ของ)?\\s*(?:วันที่|วัน)?\\s*('+dates+')\\s*(?:ตั้งแต่)?\\s*(?:เวลา)?\\s*(\\d{1,2}[:.]\\d{2})\\s*(?:ถึง|–|—|-)\\s*(?:(?:วันที่?\\s*)?('+dates+')\\s*)?(?:เวลา\\s*)?(\\d{1,2}[:.]\\d{2})\\s*(?:(?:ที่สั่ง|ที่ซื้อ|ที่มี|สั่ง|ซื้อ)\\s*)?(?:สินค้า\\s*)?(?:SKU\\s*)?([a-z][a-z0-9_-]*\\d[a-z0-9_-]*)$','i');
+  const m=s.match(rule);
+  if(!m) throw Error('ระบุวัน ช่วงเวลา และ SKU ให้ครบ เช่น “พิมพ์ใบปะหน้า LIVE วันที่ 13/12/2026 เวลา 21:37 ถึง 22:00 SKU P0027 แถม P0002 1 ชิ้นต่อชิ้น”');
+  const clock=v=>{const [h,min]=v.split(/[:.]/).map(Number);if(h>23||min>59) throw Error('เวลาไม่ถูกต้อง ใช้รูปแบบ 24 ชั่วโมง');return String(h).padStart(2,'0')+':'+String(min).padStart(2,'0');};
+  const day=pcCmdDate(m[2],now), endDay=m[4]?pcCmdDate(m[4],now):day;
+  const start=day+'T'+clock(m[3]), end=endDay+'T'+clock(m[5]);
+  const from=Date.parse(start+'+07:00'), to=Date.parse(end+'+07:00')+59999;
+  if(to<from || to-from>=72*3600000) throw Error('เวลาสิ้นสุดต้องหลังเวลาเริ่มและช่วงต้องไม่เกิน 72 ชั่วโมง');
+  return {print,gift:gm,live:!!m[1]&&m[1]!=='ทุกช่องทาง',start,end,from,to,sku:m[6].toUpperCase()};
+}
+function pcCmdProof(txt){
+  const values=txt.trim().split(/[\s,;]+/).filter(Boolean);
+  if(values.some(x=>!/^\d{15,25}$/.test(x))) throw Error('เลขออเดอร์ LIVE ต้องเป็นตัวเลข 15–25 หลัก แยกบรรทัด');
+  return new Set(values);
+}
+function pcCmdOrderId(o){
+  const id=o?.id??o?.order_id;
+  return typeof id==='string' && /^\d{15,25}$/.test(id) ? id : '';
+}
+function pcCmdApiMatch(o,q,proof){
+  const id=pcCmdOrderId(o);
+  const at=Number(o.create_time)*1000;
+  if(!id||!['AWAITING_SHIPMENT','AWAITING_COLLECTION'].includes(o.status)||!Number.isFinite(at)||at<q.from||at>q.to) return '';
+  const lines=apiPrintLineItems(o);
+  const isSku=li=>String(li.seller_sku??li.sellerSku??'').trim().toUpperCase()===q.sku;
+  if(!lines.some(isSku)) return '';
+  if(!q.live) return 'yes';
+  const attr=apiPrintAttribution(o,lines,proof.has(id));
+  if(attr.liveItems.some(isSku)) return 'yes';
+  // Known non-LIVE matching lines are excluded; an unclassified SKU line stays pending.
+  const context=apiPrintChannelEvidence(o);
+  return lines.some(li=>isSku(li)&&['','CONFLICT'].includes(apiPrintChannelEvidence(li,true))&&
+    !['VIDEO','OTHER'].includes(context)) ? 'pending' : '';
+}
+async function pcCmdPrintPlan(q,proof){
+  const p=new URLSearchParams({status:'ALL_UNSHIPPED',start_time:String(Math.floor(q.from/1000)),end_time:String(Math.floor(q.to/1000))});
+  const res=await fetch(TIKTOK_WORKER_URL+'/api/orders?'+p,{signal:AbortSignal.timeout(35000),cache:'no-store'});
+  if(!res.ok) throw Error('ดึงรายการจาก TikTok ไม่สำเร็จ');
+  const json=await res.json(), data=json?.data;
+  if((json.code!=null && json.code!==0)||!Array.isArray(data?.orders)) throw Error('TikTok ไม่ส่งรายการออเดอร์ที่อ่านได้');
+  if(data.orders.length>=500 || data.has_more || data.next_page_token || data.next_cursor || json.has_more || json.next_page_token ||
+      (Number(data.total_count)>data.orders.length)) throw Error('TikTok ส่งรายการมาไม่ครบ ยังไม่สร้างรายการพิมพ์ กรุณาลองช่วงเวลาสั้นลง');
+  const scope=new Map(), duplicates=new Set();
+  let malformed=0;
+  for(const o of data.orders){
+    const id=pcCmdOrderId(o);
+    if(!id){malformed++;continue;}
+    if(scope.has(id)){duplicates.add(id);continue;}
+    scope.set(id,o);
+  }
+  const matched=[], pending=[];
+  for(const [id,o] of scope){
+    if(duplicates.has(id)) continue;
+    const cls=pcCmdApiMatch(o,q,proof);
+    if(cls==='yes') matched.push(o);
+    if(cls==='pending') pending.push(id);
+  }
+  const hist=await loadApiPrintHistory(matched);
+  const fresh=matched.filter(o=>{
+    const pkgs=labelPackageIds(o);
+    return !State.apiPrintedIds.has(pcCmdOrderId(o)) && !hist.knownOrders.has(pcCmdOrderId(o)) &&
+      !pkgs.some(id=>hist.submittedPackages.has(id));
+  });
+  return {orders:fresh,pending,excluded:matched.length-fresh.length,duplicates:duplicates.size,malformed};
+}
+function pcCmdGiftDecision(o,q,proof){
+  if(!o||o.cancelled||!Array.isArray(o.items)||!o.orderId) return null;
+  const id=String(o.orderId);
+  const matches=bgOrderedItems(o).filter(x=>String(x.code??'').trim().toUpperCase()===q.sku);
+  if(!matches.length) return null;
+  const rows=Array.isArray(o.prizeOrigins)&&o.prizeOrigins.length?o.prizeOrigins:[prizeLegacyRow(o)];
+  const actualDate=rows.some(row=>Number.isFinite(row.at)&&row.at>=q.from&&row.at<=q.to);
+  if(!actualDate) return null;
+  if((o.originalOrderIds||[]).length>1 || !/^\d{15,25}$/.test(id)) return {reason:'combined'};
+  if(findGiftRow(o,q.gift.code)) return {reason:'exists'};
+  if(o.items.some(it=>Number(it.qtyScanned)>0||Number(it.qtyVerified)>0)||o.verifiedAt) return {reason:'packed'};
+  if(q.live){
+    const cfg={enabled:true,start:q.start,end:q.end,products:[q.sku],sources:['LIVE'],creators:[]};
+    const checked=prizeClassify(o,cfg,{st:q.from,en:q.to-59999,proof:new Map([...proof].map(id=>[id,'']))});
+    if(checked!=='eligible') return checked==='pending'?{reason:'live'}:null;
+    // Per-unit gifts require attribution for every occurrence of the qualifying SKU.
+    if(q.gift.unit==='unit' && rows.some(r=>r.codes.includes(q.sku.toLowerCase())&&r.channel!=='LIVE'&&
+        !(r.canVerify && proof.has(r.id) && !r.channel))) return {reason:'live'};
+  }
+  const bought=matches.map(x=>Number(x.qtyRequired));
+  if(q.gift.unit==='unit' && bought.some(x=>!Number.isSafeInteger(x)||x<1)) return {reason:'qty'};
+  const qty=q.gift.qty*(q.gift.unit==='unit'?bought.reduce((a,b)=>a+b,0):1);
+  return Number.isSafeInteger(qty)&&qty<=999 ? {qty} : {reason:'qty'};
+}
+async function pcCmdGiftPlan(q,proof,batch){
+  if(!backendReady) throw Error('ฐานข้อมูล PackCheck ยังไม่พร้อม');
+  await refreshPrintCodes();
+  const gift=State.printCodes.find(v=>String(v.code).toUpperCase()===q.gift.code);
+  if(!gift) throw Error('ไม่พบ SKU ของแถม '+q.gift.code+' ในรายการสินค้า PackCheck');
+  const rows=await sListValues('order:'+batch+':',true,true);
+  const targets=[], skipped={}, pending=[];
+  for(const row of rows){
+    const o=JSON.parse(row.value), decision=pcCmdGiftDecision(o,q,proof);
+    if(!decision)continue;
+    const id=String(o.orderId);
+    if(decision.reason){
+      skipped[decision.reason]=(skipped[decision.reason]||0)+1;
+      if(decision.reason==='live') pending.push(id);
+      continue;
+    }
+    targets.push({id,qty:decision.qty,key:sanitizeDocId(orderKey(batch,id))});
+  }
+  if(new Set(targets.map(x=>x.key)).size!==targets.length) throw Error('พบเลขออเดอร์ซ้ำในชุดแพ็ค ยังไม่เพิ่มของแถม');
+  if(targets.length>100) throw Error('พบเกิน 100 ออเดอร์ กรุณาคัดช่วงเวลาสั้นลงเพื่อบันทึกของแถมทีละชุด');
+  return {gift,targets,skipped,pending};
+}
+
+async function pcCmdCommitGifts(plan){
+  if(!backendReady || State.date!==plan.batch) throw Error('เปลี่ยนชุดออเดอร์แล้ว กรุณาตรวจรายการใหม่');
+  const {q,proof,gift}=plan;
+  if(!gift.targets.length||gift.targets.length>100)throw Error('ไม่พบรายการให้บันทึก');
+  // Re-read and revalidate every row, then write atomically, or write nothing.
+  const collection=db.collection('packcheck');
+  await db.runTransaction(async tx=>{
+    const refs=gift.targets.map(x=>collection.doc(x.key));
+    const docs=await Promise.all(refs.map(r=>tx.get(r)));
+    const orders=docs.map((doc,i)=>{
+      const before=doc.exists?JSON.parse(doc.data().value):null;
+      const target=gift.targets[i], next=pcCmdGiftDecision(before,q,proof);
+      if(!before||String(before.orderId)!==target.id||!next||next.qty!==target.qty)
+        throw Error('รายการเปลี่ยนหลังตรวจ เช่น เริ่มแพ็คหรือมีของแถมแล้ว ระบบยังไม่บันทึกชุดนี้');
+      return before;
+    });
+    const name=gift.gift.name||q.gift.code, stamp=Date.now();
+    orders.forEach((o,i)=>{
+      const next={...o,items:[...o.items,{code:gift.gift.code,name,qtyRequired:gift.targets[i].qty,qtyScanned:0,qtyVerified:0,gift:true}],
+        itemsManuallyEdited:true,shipmentChecks:{},verifiedAt:null,verifiedBy:null,updatedAt:stamp};
+      tx.set(refs[i],{value:JSON.stringify(next),updatedAt:stamp});
+    });
+  });
+}
+
+function pcCmdSetBusy(on){
+  pcCmdState.busy=on;
+  for(const key of ['close','preview','text','proof','example','check','print']){
+    pcCmdEl(key).disabled=on;
+  }
+  pcCmdEl('gift').disabled=on||!pcCmdEl('check').checked;
+}
+function pcCmdInvalidate(){
+  pcCmdState.plan=null;
+  pcCmdEl('check').checked=false;
+  pcCmdEl('gift').disabled=true;
+  pcCmdEl('result').hidden=true;
+}
+function pcCmdFresh(){
+  const plan=pcCmdState.plan;
+  if(!plan || Date.now()-plan.at>300000 || State.date!==plan.batch){
+    pcCmdInvalidate();
+    pcCmdEl('status').textContent='ชุดออเดอร์เปลี่ยนหรือสรุปเกิน 5 นาที กดตรวจรายการใหม่';
+    return null;
+  }
+  return plan;
+}
+function pcCmdPresent(plan){
+  const {q,print,gift,errors,batch}=plan;
+  pcCmdEl('scope').textContent=fmtDateTH(q.start.slice(0,10))+' '+q.start.slice(11)+' ถึง '+fmtDateTH(q.end.slice(0,10))+' '+q.end.slice(11)+
+    ' น. (เวลาไทย) · '+(q.live?'เฉพาะ LIVE':'ทุกช่องทาง')+' · SKU '+q.sku;
+  const cards=pcCmdEl('cards'), rows=pcCmdEl('rows'), limits=pcCmdEl('limits');
+  cards.replaceChildren();rows.replaceChildren();limits.replaceChildren();
+  const stat=(n,label)=>{const a=document.createElement('div'),v=document.createElement('strong');v.textContent=n;a.append(v,label);cards.append(a);};
+  const note=text=>{const n=document.createElement('div');n.textContent=text;limits.append(n);};
+  const row=(id,label)=>{const a=document.createElement('div');a.textContent=id+' · '+label;rows.append(a);};
+  if(print){
+    stat(print.orders.length,'ออเดอร์รอพิมพ์');
+    print.orders.forEach(o=>row(pcCmdOrderId(o),'รอพิมพ์'));
+    if(print.excluded) note('ข้าม '+print.excluded+' ออเดอร์ที่มีประวัติส่งพิมพ์หรือเข้าชุดแพ็คเดิม');
+    if(print.duplicates) note('ข้าม '+print.duplicates+' เลขออเดอร์ที่ TikTok ส่งซ้ำ');
+    if(print.malformed) note('ข้าม '+print.malformed+' รายการที่ TikTok ไม่ส่งเลขออเดอร์ที่อ่านได้');
+  }
+  if(gift){
+    const total=gift.targets.reduce((sum,o)=>sum+o.qty,0);
+    stat(gift.targets.length,'ออเดอร์ให้ของแถม');stat(total,'ชิ้นของแถม '+q.gift.code);
+    note('ของแถม '+(gift.gift.name||q.gift.code)+' · '+q.gift.qty+' ชิ้นต่อ'+(q.gift.unit==='unit'?'ชิ้นที่ซื้อ':'ออเดอร์')+
+        ' · ตรวจจากชุดรับเข้า '+fmtDateTH(batch));
+    gift.targets.forEach(o=>row(o.id,'ของแถม '+q.gift.code+' × '+o.qty));
+    const reason={exists:'มีของแถม SKU นี้แล้ว',packed:'เริ่มแพ็คหรือตรวจแล้ว',combined:'เป็นพัสดุรวม/เลขออเดอร์ไม่ชัด',qty:'ยืนยันจำนวนสินค้าไม่ได้'};
+    Object.entries(gift.skipped).forEach(([k,n])=>{if(reason[k])note('ข้าม '+n+' รายการ: '+reason[k]);});
+    if(!gift.targets.length) note('ถ้ายังไม่เข้าหน้าแพ็ค ให้ส่งพิมพ์หรือนำเข้าตามขั้นตอนเดิม แล้วกดตรวจใหม่');
+  }
+  const pending=new Set([...(print?.pending||[]),...(gift?.pending||[])]);
+  if(pending.size){stat(pending.size,'รอยืนยัน LIVE');note('รายการรอยืนยันไม่รวมในงานพิมพ์หรือของแถม');pending.forEach(id=>row(id,'รอยืนยัน LIVE'));}
+  errors.forEach(note);
+  pcCmdEl('show').hidden=!rows.childNodes.length;
+  pcCmdEl('show').open=false;
+  pcCmdEl('gift-controls').hidden=!gift?.targets.length;
+  pcCmdEl('print').hidden=!print?.orders.length;
+  pcCmdEl('result').hidden=false;
+}
+
+document.getElementById('pc-cmd-badge').onclick=()=>{
+  document.getElementById('pc-cmd-modal').classList.add('show');
+  pcCmdEl('text').focus();
+};
+pcCmdEl('close').onclick=()=>{
+  if(pcCmdState.busy)return;
+  document.getElementById('pc-cmd-modal').classList.remove('show');
+  document.getElementById('pc-cmd-badge').focus();
+};
+document.getElementById('pc-cmd-modal').onkeydown=e=>{
+  if(e.key==='Escape'&&!pcCmdState.busy){e.preventDefault();pcCmdEl('close').click();}
+  if(e.key==='Tab'){
+    const visible=[...e.currentTarget.querySelectorAll('button,input,textarea,summary')].filter(x=>!x.disabled&&x.getClientRects().length);
+    if(visible.length&&((e.shiftKey&&document.activeElement===visible[0])||(!e.shiftKey&&document.activeElement===visible.at(-1)))){
+      e.preventDefault();(e.shiftKey?visible.at(-1):visible[0]).focus();
+    }
+  }
+};
+pcCmdEl('text').oninput=pcCmdEl('proof').oninput=()=>{
+  pcCmdInvalidate();pcCmdEl('status').textContent='';
+};
+pcCmdEl('example').onclick=()=>{
+  pcCmdEl('text').value='พิมพ์ใบปะหน้า LIVE วันที่ '+fmtDateTH(pcCmdDay(-1))+' เวลา 21:37 ถึง 22:00 SKU P0027 แถม P0002 1 ชิ้นต่อชิ้น';
+  pcCmdEl('text').oninput();
+  pcCmdEl('text').focus();
+};
+pcCmdEl('check').onchange=()=>{pcCmdEl('gift').disabled=!pcCmdEl('check').checked;};
+pcCmdEl('form').onsubmit=async e=>{
+  e.preventDefault();
+  if(pcCmdState.busy)return;
+  pcCmdInvalidate();
+  pcCmdSetBusy(true);
+  try{
+    const q=pcCmdParse(pcCmdEl('text').value), proof=pcCmdProof(pcCmdEl('proof').value), batch=State.date||todayStr();
+    pcCmdEl('status').textContent='กำลังค้นหา ยังไม่พิมพ์หรือบันทึกของแถม';
+    const [p,g]=await Promise.allSettled([q.print?pcCmdPrintPlan(q,proof):null,q.gift?pcCmdGiftPlan(q,proof,batch):null]);
+    const errors=[];
+    if(p.status==='rejected')errors.push('พิมพ์: '+(p.reason?.message||'ตรวจรายการไม่สำเร็จ'));
+    if(g.status==='rejected')errors.push('ของแถม: '+(g.reason?.message||'ตรวจรายการไม่สำเร็จ'));
+    const plan={q,proof,batch,at:Date.now(),errors,print:p.value,gift:g.value};
+    pcCmdState.plan=plan;
+    pcCmdPresent(plan);
+    pcCmdEl('status').textContent=errors.length?'ตรวจรายการได้ไม่ครบ ดูเหตุผลในสรุป':'ตรวจแล้ว ยังไม่ได้พิมพ์หรือบันทึก';
+    pcCmdEl('status').scrollIntoView({block:'nearest'});
+  }catch(err){pcCmdEl('status').textContent=err?.message||'ตรวจคำสั่งไม่ได้';}
+  finally{pcCmdSetBusy(false);}
+};
+pcCmdEl('gift').onclick=async ()=>{
+  if(pcCmdState.busy||!pcCmdEl('check').checked)return;
+  const plan=pcCmdFresh();
+  if(!plan?.gift?.targets.length)return;
+  pcCmdSetBusy(true);
+  try{
+    pcCmdEl('status').textContent='กำลังบันทึกของแถม…';
+    await pcCmdCommitGifts(plan);
+    const n=plan.gift.targets.length, total=plan.gift.targets.reduce((sum,item)=>sum+item.qty,0);
+    pcCmdEl('status').textContent='บันทึกของแถม '+total+' ชิ้นใน '+n+' ออเดอร์แล้ว';
+    pcCmdEl('gift-controls').hidden=true;
+    pcCmdEl('check').checked=false;
+    plan.gift=null;
+  }catch(e){
+    pcCmdInvalidate();
+    pcCmdEl('status').textContent='บันทึกไม่ได้: '+(e?.message||'กรุณาตรวจรายการใหม่ก่อนลองอีกครั้ง');
+  }finally{pcCmdSetBusy(false);}
+};
+pcCmdEl('print').onclick=()=>{
+  if(pcCmdState.busy||State.labelPrintBusy||State.autoBotRunning){pcCmdEl('status').textContent='รอให้งานพิมพ์เดิมจบก่อน';return;}
+  const plan=pcCmdFresh();
+  if(!plan?.print?.orders.length)return;
+  const {q,proof}=plan;
+  const available=plan.print.orders.filter(o=>!State.apiPrintedIds.has(pcCmdOrderId(o)));
+  if(available.length!==plan.print.orders.length){
+    pcCmdInvalidate();pcCmdEl('status').textContent='มีรายการส่งพิมพ์แล้วตั้งแต่ตรวจสรุป กรุณาตรวจใหม่';return;
+  }
+  // Only open the app's normal print screen with the verified selection.
+  // Preparation, print queue submission and parcel decisions still require its normal controls.
+  State.apiOrdersAll=available;
+  State.apiOrdersPicked=new Set(available.map(pcCmdOrderId));
+  State.apiPrintTab='new';
+  State.apiFilterOpen=true;
+  State.apiFilterState={status:'ALL_UNSHIPPED',channel:q.live?'LIVE':'',start:q.start,end:q.end,
+    creator:'',liveTitle:'',sku:q.sku,liveIds:[...proof].join('\n'),minQty:1};
+  pcCmdInvalidate();
+  pcCmdEl('status').textContent='เปิดหน้าพิมพ์แล้ว ตรวจและกดส่งพิมพ์จากหน้านั้น';
+  pcCmdEl('close').click();
+  setTab('api-print');
+  document.getElementById('ap-batch-print-btn')?.focus();
+};
 </script>
 </body>
 </html>
