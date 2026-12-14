@@ -2111,6 +2111,27 @@ async function loadAllSetDefs(){
   return { byCode, byName };
 }
 
+// SKU identifies what to scan; SKU + role identifies the order row.
+function orderItemSku(code){ return String(code ?? '').trim().toLowerCase(); }
+function orderItemKey(item){ return (item?.gift ? 'gift:' : 'paid:') + orderItemSku(item?.code); }
+function orderItemScanIndex(items, code, qtyField){
+  const sku = orderItemSku(code);
+  if(!sku) return -1;
+  const needsScan = it => orderItemSku(it.code) === sku && (Number(it[qtyField]) || 0) < Number(it.qtyRequired);
+  const paidIndex = items.findIndex(it => !it.gift && needsScan(it));
+  if(paidIndex >= 0) return paidIndex;
+  const giftIndex = items.findIndex(it => it.gift && needsScan(it));
+  if(giftIndex >= 0) return giftIndex;
+  // Return a completed match so scanner feedback can distinguish "complete" from "not found".
+  return items.findIndex(it => orderItemSku(it.code) === sku);
+}
+function orderItemForUndo(items, last){
+  const atIndex = items[last.idx];
+  if(!last.itemKey) return atIndex?.code === last.code ? atIndex : null;
+  return atIndex && orderItemKey(atIndex) === last.itemKey ?
+    atIndex : items.find(it => orderItemKey(it) === last.itemKey);
+}
+
 function orderStatus(order){
   if(order.cancelled) return 'cancelled';
   let total=0, scanned=0;
@@ -2991,7 +3012,7 @@ async function handleScan(code){
     showFeedback('danger', '✕ ออเดอร์นี้ถูกยกเลิกแล้ว');
     return;
   }
-  const idx = o.items.findIndex(it => it.code.toLowerCase() === code.toLowerCase());
+  const idx = orderItemScanIndex(o.items, code, 'qtyScanned');
   if(idx === -1){
     beep('error');
     showFeedback('danger', '✕ ไม่พบรหัส "'+code+'" ในออเดอร์นี้');
@@ -3007,9 +3028,9 @@ async function handleScan(code){
   const staff = State.staffName || 'ไม่ระบุชื่อ';
   o.packedBy = staff;
   if(!Array.isArray(o.activityLog)) o.activityLog = [];
-  o.activityLog.push({ ts: Date.now(), staff, code: it.code, name: it.name });
+  o.activityLog.push({ ts: Date.now(), staff, code: it.code, name: it.name, ...(it.gift ? { gift: true } : {}) });
   if(o.activityLog.length > 300) o.activityLog = o.activityLog.slice(-300); // cap doc size
-  State.lastScan = { orderId: o.orderId, code: it.code, idx, ts: Date.now() };
+  State.lastScan = { orderId: o.orderId, code: it.code, itemKey: orderItemKey(it), idx, ts: Date.now() };
   await saveOrder(State.date, o);
   const allDone = orderStatus(o)==='done';
   beep(allDone ? 'done' : 'success');
@@ -3024,7 +3045,7 @@ async function handleScan(code){
     return;
   }
 
-  showFeedback('success', '✓ '+it.name+' ('+it.qtyScanned+'/'+it.qtyRequired+')');
+  showFeedback('success', '✓ '+(it.gift ? 'ของแถม: ' : '')+it.name+' ('+it.qtyScanned+'/'+it.qtyRequired+')');
   speakText('เหลือ ' + orderRemainingPieces(o) + ' ชิ้น');
   render();
   // re-focus input after re-render if camera not active
@@ -3035,8 +3056,8 @@ async function undoLastScan(){
   const ls = State.lastScan;
   const o = State.currentOrder;
   if(!ls || !o || ls.orderId !== o.orderId) return;
-  const it = o.items[ls.idx];
-  if(!it || it.code !== ls.code){ State.lastScan = null; render(); return; }
+  const it = orderItemForUndo(o.items, ls);
+  if(!it){ State.lastScan = null; render(); return; }
   if(it.qtyScanned <= 0){ State.lastScan = null; render(); return; }
   it.qtyScanned--;
   if(Array.isArray(o.activityLog) && o.activityLog.length){
@@ -3116,18 +3137,18 @@ async function saveEditOrder(){
   if(withProduct.length !== draft.length){ toast('มีรายการที่ยังไม่ได้เลือกสินค้า กรุณาเลือกให้ครบ หรือลบแถวที่ไม่ใช้ออก'); return; }
   const cleaned = withProduct.map(it => ({ code: it.code.trim(), name: (it.name||it.code).trim(), qtyRequired: Math.max(1, parseInt(it.qtyRequired)||1), gift: !!it.gift }));
   if(cleaned.length === 0){ toast('ต้องมีอย่างน้อย 1 รายการสินค้าในออเดอร์'); return; }
-  const codes = cleaned.map(it => it.code.toLowerCase());
+  const codes = cleaned.map(orderItemKey);
   const dupes = codes.filter((c, i) => codes.indexOf(c) !== i);
-  if(dupes.length){ toast('มีสินค้าซ้ำกันในออเดอร์: '+[...new Set(dupes)].join(', ')); return; }
+  if(dupes.length){ toast('มี SKU ซ้ำในประเภทเดียวกัน (สินค้าซื้อหรือของแถม): '+[...new Set(dupes.map(key => key.slice(key.indexOf(':') + 1)))].join(', ')); return; }
 
   const o = State.currentOrder;
-  const prevByCode = {};
-  o.items.forEach(it => { prevByCode[it.code.toLowerCase()] = it; });
+  const prevByKey = new Map(o.items.map(it => [orderItemKey(it), it]));
   o.items = cleaned.map(it => {
-    const prev = prevByCode[it.code.toLowerCase()];
+    const prev = prevByKey.get(orderItemKey(it));
     // keep progress already scanned for a code that still exists, but never let it exceed the (possibly new) qty required
     const qtyScanned = prev ? Math.min(prev.qtyScanned||0, it.qtyRequired) : 0;
-    const out = { code: it.code, name: it.name, qtyRequired: it.qtyRequired, qtyScanned };
+    const out = { code: it.code, name: it.name, qtyRequired: it.qtyRequired, qtyScanned,
+      qtyVerified: prev ? Math.min(prev.qtyVerified||0, it.qtyRequired) : 0 };
     if(it.gift) out.gift = true;
     return out;
   });
@@ -3193,18 +3214,33 @@ function openGiftPicker(){
     if(State.productPickerTarget === 'gift') renderProductPickerList(document.getElementById('pp-search').value);
   }).catch(()=>{});
 }
+function findGiftRow(order, code){
+  const key = orderItemKey({code, gift:true});
+  return (order.items || []).find(it => orderItemKey(it) === key);
+}
+
+async function saveGiftRow(date, order, code, name, qty){
+  const gift = findGiftRow(order, code);
+  const total = (Number(gift?.qtyRequired) || 0) + qty;
+  const items = gift ? order.items.map(it => it === gift ? {...it, qtyRequired:total} : it) :
+    [...order.items, {code, name:name || code, qtyRequired:qty, qtyScanned:0, qtyVerified:0, gift:true}];
+  // A new item must be packed and checked; keep prior per-row counts but clear completion stamps.
+  const next = {...order, items, itemsManuallyEdited:true, shipmentChecks:{}, verifiedAt:null, verifiedBy:null};
+  await saveOrder(date, next);
+  Object.assign(order, next);
+  return total;
+}
+
 async function addGiftItem(code, name){
   const o = State.currentOrder;
-  if(!o) return;
-  const ex = o.items.find(it => String(it.code).toLowerCase() === String(code).toLowerCase());
-  if(ex && !ex.gift){ toast('สินค้านี้มีอยู่ในออเดอร์แล้ว — ถ้าจะเพิ่มจำนวน ใช้ปุ่ม "แก้ไขออเดอร์"'); return; }
-  if(ex && ex.gift) ex.qtyRequired = (ex.qtyRequired||0) + 1;
-  else o.items.push({ code, name: name||code, qtyRequired: 1, qtyScanned: 0, gift: true });
-  // กันไม่ให้การอัปโหลดไฟล์ออเดอร์ซ้ำมาลบของแถมทิ้ง
-  o.itemsManuallyEdited = true;
-  await saveOrder(State.date, o);
-  toast('🎁 เพิ่มของแถมแล้ว: '+(name||code)+(ex && ex.gift ? ' (x'+ex.qtyRequired+')' : ''));
-  render();
+  if(!o || orderStatus(o) === 'cancelled' || !orderItemSku(code)) return;
+  try{
+    const total = await saveGiftRow(State.date, o, code, name, 1);
+    toast('🎁 เพิ่มของแถมแล้ว: '+(name||code)+' (x'+total+')');
+    render();
+  }catch(e){
+    toast('❌ บันทึกของแถมไม่สำเร็จ กรุณาลองใหม่');
+  }
 }
 function selectProduct(code, name){
   const idx = State.productPickerTarget;
@@ -3779,7 +3815,7 @@ function wireVerifyDetail(){
 async function handleVerifyScan(code){
   if(State.verifyResetRunning) return;
   const o = State.currentVerifyOrder;
-  const idx = o.items.findIndex(it => it.code.toLowerCase() === code.toLowerCase());
+  const idx = orderItemScanIndex(o.items, code, 'qtyVerified');
   if(idx === -1){
     beep('error');
     showFeedback('danger', '✕ ไม่พบรหัส "'+code+'" ในออเดอร์นี้');
@@ -3794,7 +3830,7 @@ async function handleVerifyScan(code){
   }
   it.qtyVerified = qv + 1;
   const staff = State.staffName || 'ไม่ระบุชื่อ';
-  State.lastVerifyScan = { orderId: o.orderId, code: it.code, idx, ts: Date.now() };
+  State.lastVerifyScan = { orderId: o.orderId, code: it.code, itemKey: orderItemKey(it), idx, ts: Date.now() };
   const allVerified = verifyStatusOf(o) === 'verified';
   if(allVerified){
     o.verifiedAt = Date.now();
@@ -3819,7 +3855,7 @@ async function handleVerifyScan(code){
     return;
   }
 
-  showFeedback('success', '✓ '+it.name+' ('+it.qtyVerified+'/'+it.qtyRequired+')');
+  showFeedback('success', '✓ '+(it.gift ? 'ของแถม: ' : '')+it.name+' ('+it.qtyVerified+'/'+it.qtyRequired+')');
   render();
   setTimeout(() => { const inp = document.getElementById('scan-input'); if(inp) inp.focus(); }, 50);
 }
@@ -3828,8 +3864,8 @@ async function undoLastVerifyScan(){
   const ls = State.lastVerifyScan;
   const o = State.currentVerifyOrder;
   if(!ls || !o || ls.orderId !== o.orderId) return;
-  const it = o.items[ls.idx];
-  if(!it || it.code !== ls.code){ State.lastVerifyScan = null; render(); return; }
+  const it = orderItemForUndo(o.items, ls);
+  if(!it){ State.lastVerifyScan = null; render(); return; }
   if(!it.qtyVerified || it.qtyVerified <= 0){ State.lastVerifyScan = null; render(); return; }
   it.qtyVerified--;
   o.shipmentChecks = {};
@@ -4575,9 +4611,10 @@ function wireAdmin(){
           const doc = allExistingDocsByKey[k];
           if(doc && Array.isArray(doc.items)){
             doc.items.forEach(pi => {
-              const ex = prev.items.find(m => m.code === pi.code);
-              if(ex){ ex.qtyScanned += (pi.qtyScanned||0); ex.qtyVerified = (ex.qtyVerified||0) + (pi.qtyVerified||0); }
-              else { prev.items.push({ code: pi.code, qtyScanned: pi.qtyScanned||0, qtyVerified: pi.qtyVerified||0 }); }
+              if(pi.gift && !collectOriginalIds(doc).every(id => ids.includes(id))) return;
+              const ex = prev.items.find(m => orderItemKey(m) === orderItemKey(pi));
+              if(ex){ ex.qtyRequired += pi.qtyRequired||0; ex.qtyScanned += pi.qtyScanned||0; ex.qtyVerified += pi.qtyVerified||0; }
+              else { prev.items.push({ ...pi, qtyRequired: pi.qtyRequired||0, qtyScanned: pi.qtyScanned||0, qtyVerified: pi.qtyVerified||0 }); }
             });
             if(doc.packedBy) prev.packedBy = doc.packedBy;
             if(doc.verifiedAt && (!prev.verifiedAt || doc.verifiedAt > prev.verifiedAt)){ prev.verifiedAt = doc.verifiedAt; prev.verifiedBy = doc.verifiedBy; }
@@ -4622,9 +4659,9 @@ function wireAdmin(){
         }
         const sourceItems = editedSource ? ownPrevDoc.items : o.items;
         sourceItems.forEach(it => {
-          const existing = mergedItems.find(m => m.code === it.code);
+          const existing = mergedItems.find(m => orderItemKey(m) === orderItemKey(it));
           if(existing){ existing.qtyRequired += it.qtyRequired; }
-          else { mergedItems.push({ code: it.code, name: it.name, qtyRequired: it.qtyRequired, qtyScanned: 0 }); }
+          else { mergedItems.push({ code: it.code, name: it.name, qtyRequired: it.qtyRequired, qtyScanned: 0, ...(it.gift ? {gift:true} : {}) }); }
         });
       });
 
@@ -4687,14 +4724,14 @@ function wireAdmin(){
       // ของแถมที่เพิ่มมือไว้ในออเดอร์ ต้องอยู่ต่อแม้อัปโหลดไฟล์ซ้ำ (รวมกรณีรวมออเดอร์ในพัสดุเดียวกัน)
       if(prev && Array.isArray(prev.items)){
         prev.items.filter(pi => pi.gift).forEach(pi => {
-          if(!order.items.some(it => it.code === pi.code)) order.items.push({ code: pi.code, name: pi.name, qtyRequired: pi.qtyRequired, qtyScanned: 0, gift: true });
+          if(!order.items.some(it => orderItemKey(it) === orderItemKey(pi))) order.items.push({ code: pi.code, name: pi.name, qtyRequired: pi.qtyRequired, qtyScanned: 0, gift: true });
         });
         if(prev.items.some(pi => pi.gift)) order.itemsManuallyEdited = true;
       }
       if(prev && Array.isArray(prev.items)){
         let anyRestored = false;
         order.items.forEach(it => {
-          const prevItem = prev.items.find(p => p.code === it.code);
+          const prevItem = prev.items.find(p => orderItemKey(p) === orderItemKey(it));
           if(prevItem && prevItem.qtyScanned){
             it.qtyScanned = Math.min(prevItem.qtyScanned, it.qtyRequired);
             anyRestored = true;
@@ -5024,7 +5061,7 @@ State.bulkGift = { item: null, picked: new Set() };
 function bgOrders(){ return (State.orders || []).filter(o => orderStatus(o) !== 'cancelled'); }
 function bgHasGift(o){
   const g = State.bulkGift.item;
-  return !!(g && o.items.some(it => String(it.code).toLowerCase() === String(g.code).toLowerCase()));
+  return !!(g && findGiftRow(o, g.code));
 }
 function bgFiltered(){
   const q = normHandle(document.getElementById('bg-search').value);
@@ -5137,17 +5174,15 @@ async function bgApplyGift(){
   if(!targets.length){ toast('กรุณาเลือกออเดอร์ที่ต้องใส่ของแถมอย่างน้อย 1 ใบ'); return; }
   const btn = document.getElementById('bg-apply');
   btn.disabled = true;
+  const date = State.date;
   let ok = 0, fail = 0;
   for(let i = 0; i < targets.length; i++){
     btn.textContent = `กำลังบันทึก ${i + 1}/${targets.length}...`;
     const o = targets[i];
     try{
-      o.items.push({ code: g.code, name: g.name || g.code, qtyRequired: qty, qtyScanned: 0, gift: true });
-      o.itemsManuallyEdited = true; // กันไม่ให้อัปโหลดไฟล์ซ้ำมาลบของแถม
-      await saveOrder(State.date, o);
+      await saveGiftRow(date, o, g.code, g.name, qty);
       ok++;
     }catch(e){
-      o.items.pop(); // ย้อนกลับถ้าบันทึกไม่สำเร็จ
       fail++;
     }
   }
@@ -6367,35 +6402,60 @@ function apiPrintChannelLabel(value){
   return '';
 }
 
-function apiPrintOrderChannel(ao, items, creator, verifiedLive){
+function apiPrintChannelEvidence(obj, isLine = false){
   const fields = ['order_channel','order_source','channel','channel_type','content_type','source_type','source_channel','sale_channel','sales_channel','source','order_type',
     'orderChannel','orderSource','channelType','contentType','sourceType','salesChannel','orderType'];
   const details = ['attribution','content_info','order_source_info','source_info','channel_info','creator_info','affiliate_info','orderSourceInfo','contentInfo'];
-  const getLabels = obj => {
-    const labels = fields.flatMap(key => {
-      const v = obj?.[key];
-      return [v, v?.type, v?.name, v?.channel, v?.content_type];
-    });
-    for(const key of details){
-      const v = obj?.[key];
-      if(v && typeof v === 'object') labels.push(v.type, v.name, ...fields.flatMap(field => [v[field], v[field]?.type, v[field]?.name]));
-    }
-    const found = labels.map(apiPrintChannelLabel).filter(Boolean);
-    const liveId = [obj?.live_id, obj?.live_room_id, obj?.livestream_id, obj?.liveId, obj?.liveRoomId]
-      .some(v => (typeof v === 'string' || Number.isSafeInteger(v)) && /^[1-9]\d*$/.test(String(v).trim()));
-    if(liveId) found.push('LIVE');
-    return found;
-  };
-  const choose = labels => {
-    const set = new Set(labels);
-    if(set.has('LIVE') && set.has('VIDEO')) return '';
-    return set.has('LIVE') ? 'LIVE' : set.has('VIDEO') ? 'VIDEO' : set.has('OTHER') ? 'OTHER' : '';
-  };
-  const orderLabels = getLabels(ao);
-  if(orderLabels.length) return choose(orderLabels);
-  const itemLabels = items.flatMap(getLabels);
-  if(itemLabels.length) return choose(itemLabels);
-  return verifiedLive || creator ? 'LIVE' : ''; // Legacy handle or verified Seller Center order number.
+  const labels = fields.flatMap(key => {
+    const v = obj?.[key];
+    return [v, v?.type, v?.name, v?.channel, v?.content_type];
+  });
+  for(const key of details){
+    const v = obj?.[key];
+    if(v && typeof v === 'object') labels.push(v.type, v.name, ...fields.flatMap(field => [v[field], v[field]?.type, v[field]?.name]));
+  }
+
+  const explicit = new Set(labels.map(apiPrintChannelLabel).filter(Boolean));
+  const liveIds = [obj?.live_id, obj?.live_room_id, obj?.livestream_id, obj?.liveId, obj?.liveRoomId];
+  // TikTok Order APIs return the LIVE session ID as line_items[].room_id.
+  // Keep identifiers as strings, and never infer LIVE from a creator name.
+  if(isLine) liveIds.push(obj?.room_id);
+  const hasRoom = liveIds.some(v => (typeof v === 'string' || Number.isSafeInteger(v)) && /^[1-9]\d*$/.test(String(v).trim()));
+  if(hasRoom) explicit.add('LIVE');
+  if(explicit.size > 1) return 'CONFLICT';
+  return explicit.values().next().value || '';
+}
+
+function apiPrintAttribution(order, items, verifiedLive){
+  const orderChannel = apiPrintChannelEvidence(order);
+  const lines = items.map(item => apiPrintChannelEvidence(item, true));
+  const liveItems = items.filter((_, index) => lines[index] === 'LIVE');
+  const hasLineEvidence = lines.some(Boolean);
+  const hasVideo = orderChannel === 'VIDEO' || lines.includes('VIDEO');
+  const hasOther = orderChannel === 'OTHER' || lines.includes('OTHER');
+  const conflict = orderChannel === 'CONFLICT' || lines.includes('CONFLICT');
+  // An order-level badge can qualify a whole basket only if there is no line-level attribution.
+  // When some lines have attribution, never match a different unverified SKU to a LIVE line.
+  const allLiveFallback = !hasLineEvidence && (orderChannel === 'LIVE' || (!orderChannel && verifiedLive));
+  if(liveItems.length || allLiveFallback){
+    return {channel:'LIVE', liveItems:allLiveFallback ? items : liveItems,
+      orderMetadataIsLive: allLiveFallback || (!hasVideo && !hasOther && !conflict),
+      manual: !hasLineEvidence && !orderChannel && !!verifiedLive};
+  }
+  if(hasVideo) return {channel:'VIDEO', liveItems:[]};
+  if(hasOther) return {channel:'OTHER', liveItems:[]};
+  return {channel:'', liveItems:[], unverifiable: !orderChannel && !hasLineEvidence};
+}
+
+function apiPrintLineItems(order){
+  if(Array.isArray(order.line_items) && order.line_items.length) return order.line_items;
+  return Array.isArray(order.item_list) ? order.item_list : [];
+}
+
+function apiPrintSkuHit(li, terms){
+  const codes = [li.seller_sku, li.sellerSku, li.sku_id].map(value => String(value ?? '').trim().toLowerCase());
+  return terms.some(term => /^p\d+$/i.test(term) ? codes.includes(term) :
+    [...codes, li.product_name, li.sku_name].some(value => String(value ?? '').toLowerCase().includes(term)));
 }
 
 function apiPrintCreatorTerms(ao, items){
@@ -6434,6 +6494,7 @@ function applyApiPrintFilters(shouldRender = true){
   const stDT = parseCfgDT(f.start);
   const enDT = parseCfgDT(f.end);
 
+  let unverifiedLiveCount = 0;
   State.apiOrdersFiltered = (State.apiOrdersAll || []).filter(ao => {
     const oid = String(ao.id || ao.order_id);
     const isPrinted = State.apiPrintedIds.has(oid);
@@ -6444,26 +6505,26 @@ function applyApiPrintFilters(shouldRender = true){
     if(stDT && createMs < stDT.getTime()) return false;
     if(enDT && createMs > enDT.getTime() + 59999) return false;
 
-    const lineItems = ao.line_items || ao.item_list || [];
+    const lineItems = apiPrintLineItems(ao);
     const totalQty = lineItems.reduce((s, li) => s + (parseInt(li.quantity || li.count) || 1), 0);
-    if(totalQty < minQty) return false;
+    if(totalQty < minQty || (skuTerms.length && !lineItems.some(li => apiPrintSkuHit(li, skuTerms)))) return false;
 
-    const orderCreators = apiPrintCreatorTerms(ao, lineItems);
-    const orderChannel = apiPrintOrderChannel(ao, lineItems, orderCreators[0], verifiedLiveIds.has(oid));
-    if(ch && orderChannel !== ch) return false;
-    if(creator && !orderCreators.some(value => apiPrintSearchText(value).includes(creator))) return false;
-    if(liveTitle && (orderChannel !== 'LIVE' || !apiPrintLiveTitles(ao, lineItems).some(value => apiPrintSearchText(value).includes(liveTitle)))) return false;
+    const attribution = apiPrintAttribution(ao, lineItems, verifiedLiveIds.has(oid));
+    const requiresLive = ch === 'LIVE' || !!liveTitle;
+    if(requiresLive && attribution.unverifiable) unverifiedLiveCount += 1;
+    if(ch && attribution.channel !== ch) return false;
+    if(requiresLive && attribution.channel !== 'LIVE') return false;
 
-    if(skuTerms.length){
-      const hit = lineItems.some(li => skuTerms.some(term => {
-        const codes = [li.seller_sku, li.sellerSku, li.sku_id].map(value => String(value ?? '').trim().toLowerCase());
-        if(/^p\d+$/i.test(term)) return codes.includes(term);
-        return [...codes, li.product_name, li.sku_name].some(value => String(value ?? '').toLowerCase().includes(term));
-      }));
-      if(!hit) return false;
-    }
+    const targetItems = requiresLive && skuTerms.length ?
+      attribution.liveItems.filter(li => apiPrintSkuHit(li, skuTerms)) :
+      requiresLive ? attribution.liveItems : lineItems;
+    if(requiresLive && skuTerms.length && !targetItems.length) return false;
+    const scopedOrder = requiresLive && !attribution.orderMetadataIsLive ? {} : ao;
+    if(creator && !apiPrintCreatorTerms(scopedOrder, targetItems).some(value => apiPrintSearchText(value).includes(creator))) return false;
+    if(liveTitle && !apiPrintLiveTitles(scopedOrder, targetItems).some(value => apiPrintSearchText(value).includes(liveTitle))) return false;
     return true;
   });
+  State.apiUnverifiedLiveCount = unverifiedLiveCount;
 
   // Keep valid picks or default select all if none picked yet
   const validIds = new Set(State.apiOrdersFiltered.map(ao => String(ao.id || ao.order_id)));
@@ -6527,7 +6588,7 @@ function renderApiPrintDOM(){
       ${f.channel === 'LIVE' ? `<div style="margin-bottom:10px">
         <label for="ap-live-ids">เลขออเดอร์ LIVE ที่ยืนยันจาก Seller Center (ถ้ามี)</label>
         <input type="text" id="ap-live-ids" value="${esc(f.liveIds || '')}" placeholder="วางเฉพาะเลขออเดอร์ แยกด้วยช่องว่างหรือจุลภาค">
-        <div class="muted" style="font-size:12px;margin-top:4px">ใช้เฉพาะเมื่อ API ไม่มีข้อมูลช่องทาง เลขที่ใส่ยังต้องตรงกับช่วงเวลา สถานะ และสินค้าที่เลือก</div>
+        <div class="muted" style="font-size:12px;margin-top:4px">ใช้เมื่อ API ไม่ส่งข้อมูลช่องทาง เลขที่ใส่ต้องตรงกับช่วงเวลา สถานะ และสินค้า และจะไม่ทับข้อมูลที่ระบุว่าไม่ใช่ LIVE</div>
       </div>` : ''}
       <div class="row" style="align-items:flex-end">
         <div><label>จำนวนชิ้นรวมขั้นต่ำ</label><input type="number" id="ap-min-qty" min="1" value="${f.minQty||1}"></div>
@@ -6547,10 +6608,12 @@ function renderApiPrintDOM(){
     const checked = State.apiOrdersPicked.has(oid);
     const isWaitShip = ao.status === 'AWAITING_SHIPMENT';
     const dtStr = ao.create_time ? new Date(ao.create_time * 1000).toLocaleString('th-TH',{day:'2-digit',month:'2-digit',year:'2-digit',hour:'2-digit',minute:'2-digit'}) : '-';
-    const lineItems = ao.line_items || ao.item_list || [];
-    const cr = apiPrintCreator(ao, lineItems);
-    const channel = apiPrintOrderChannel(ao, lineItems, cr, verifiedLiveIds.has(oid));
-    const liveTitle = channel === 'LIVE' ? apiPrintLiveTitles(ao, lineItems)[0] : '';
+    const lineItems = apiPrintLineItems(ao);
+    const attr = apiPrintAttribution(ao, lineItems, verifiedLiveIds.has(oid));
+    const channel = attr.channel;
+    const scopedOrder = attr.orderMetadataIsLive ? ao : {};
+    const cr = channel === 'LIVE' ? apiPrintCreator(scopedOrder, attr.liveItems) : '';
+    const liveTitle = channel === 'LIVE' ? apiPrintLiveTitles(scopedOrder, attr.liveItems)[0] : '';
     const trk = ao.tracking_number || ao.packages?.[0]?.tracking_number || '';
     const siblingIds = oidToGroup[oid] || null;
     const addrText = ao.recipient_address?.full_address || '';
@@ -6595,6 +6658,10 @@ function renderApiPrintDOM(){
     </div>
 
     ${filterPanelHtml}
+    ${f.channel === 'LIVE' && State.apiUnverifiedLiveCount ? `<div class="card" role="status" style="padding:10px 14px;border:1px solid #efcf83;margin-bottom:12px">
+      มี ${State.apiUnverifiedLiveCount} ออเดอร์ในช่วงและ SKU ที่เลือกที่ API ไม่ส่งข้อมูลยืนยัน LIVE
+      จึงไม่แสดงในผลนี้ ตรวจใน Seller Center แล้ววางเลขออเดอร์ที่ยืนยันในช่องด้านบน
+    </div>` : ''}
 
     <div style="display:flex;gap:8px;margin-bottom:12px;background:var(--surface);padding:6px;border-radius:18px;border:1px solid var(--border)">
       <button type="button" id="ap-subtab-new" style="flex:1;padding:10px 14px;border-radius:14px;border:none;font-family:var(--disp);font-weight:800;font-size:13.5px;cursor:pointer;transition:all .15s;${State.apiPrintTab==='new'?'background:#00997a;color:#fff;box-shadow:0 4px 12px rgba(0,153,122,0.28)':'background:transparent;color:var(--muted)'}">
@@ -7158,12 +7225,11 @@ function combineApiPreviousDocuments(documents, nextIds){
     itemsManuallyEdited: distinct.some(d => d.itemsManuallyEdited) };
   for(const doc of distinct){
     for(const item of doc.items || []){
-      let existing = combined.items.find(i => i.code === item.code);
+      let existing = combined.items.find(i => orderItemKey(i) === orderItemKey(item));
       if(!existing){ existing = { ...item, qtyRequired:0, qtyScanned:0, qtyVerified:0 }; combined.items.push(existing); }
       existing.qtyRequired += Number(item.qtyRequired) || 0;
       existing.qtyScanned += Number(item.qtyScanned) || 0;
       existing.qtyVerified += Number(item.qtyVerified) || 0;
-      if(item.gift) existing.gift = true;
     }
   }
   const fullyVerified = distinct.every(d => d.items?.length && d.items.every(i => (i.qtyVerified || 0) >= i.qtyRequired));
@@ -7184,13 +7250,13 @@ function preserveApiScanProgress(incoming, previous, autoDone = false){
   }
   const items = previous.itemsManuallyEdited ? previous.items : incoming.items;
   next.items = items.map(item => {
-    const old = previous.items?.find(i => i.code === item.code);
+    const old = previous.items?.find(i => orderItemKey(i) === orderItemKey(item));
     return { ...item,
       qtyScanned: autoDone ? item.qtyRequired : Math.min(Math.max(0, Number(old ? old.qtyScanned : item.qtyScanned)||0), item.qtyRequired),
       qtyVerified: Math.min(Math.max(0, Number(old ? old.qtyVerified : item.qtyVerified)||0), item.qtyRequired) };
   });
   for(const gift of previous.items || []){
-    if(gift.gift && !next.items.some(i => i.code === gift.code)) next.items.push({ ...gift });
+    if(gift.gift && !next.items.some(i => orderItemKey(i) === orderItemKey(gift))) next.items.push({ ...gift });
   }
   if(previous.itemsManuallyEdited) next.itemsManuallyEdited = true;
   next.activityLog = previous.activityLog || incoming.activityLog;
