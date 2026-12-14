@@ -1029,6 +1029,9 @@ body.pc-scanner-open .feedback,body.pc-scanner-open .toast{z-index:1300;}
       <div class="pz-addrow"><input type="text" id="pz-creator-new" placeholder="เพิ่มชื่อไลฟ์เอง เช่น maphway8" autocomplete="off"><button class="btn secondary" id="pz-creator-add">+ เพิ่ม</button></div>
       </section>
     <section class="promo-section"><h3>สินค้าที่ร่วมลุ้นรางวัล</h3><p>เลือกไลฟ์หรือสินค้าอย่างน้อยหนึ่งรายการ</p><div id="pz-products" class="pz-chips"></div><select hidden id="pz-product-select"></select><button hidden id="pz-product-add"></button><details class="promo-catalog" id="pz-catalog"><summary>เลือกสินค้าเพิ่มเติม</summary><input type="search" aria-label="ค้นหาสินค้า" placeholder="ค้นหาชื่อสินค้า หรือ SKU"><div class="promo-results"></div><button type="button" class="btn secondary promo-more">แสดงเพิ่ม</button></details></section>
+    <details class="promo-catalog promo-section"><summary>ยืนยันออเดอร์ LIVE จาก Seller Center</summary>
+      <p>ใช้เฉพาะรายการที่ตรวจแล้ว กรอกเลขออเดอร์และ @ครีเอเตอร์ คั่นด้วยจุลภาค หนึ่งออเดอร์ต่อบรรทัด ระบบยังตรวจสินค้าและเวลาตามกติกาเดิม</p>
+      <textarea id="pz-live-proof" aria-label="เลขออเดอร์ LIVE และครีเอเตอร์ที่ยืนยันแล้ว" rows="4" maxlength="30000" style="width:100%;box-sizing:border-box" placeholder="เลขออเดอร์, @ครีเอเตอร์"></textarea></details>
     <button class="btn secondary" id="pz-load-more" style="width:100%;margin-bottom:10px">🔄 ดึงรายชื่อไลฟ์/สินค้าจากออเดอร์ย้อนหลัง 7 วัน</button>
       </div><footer><div id="pz-count"></div></footer><div class="row promo-actions"><button class="btn secondary" id="pz-cancel">ยกเลิก</button><button class="btn" id="pz-save">บันทึก</button>
       </div>
@@ -1371,14 +1374,16 @@ function orderInfoLine(o, fs, mt, hint){
 // ถ้าไม่มีข้อมูลช่องทางแบบนั้น → ใช้ Creator Handle อย่างเดียวเหมือนเดิม
 function isLiveOrder(o){
   if(!o) return false;
+  if(Array.isArray(o.prizeOrigins)) return o.prizeOrigins.some(row => row.channel === 'LIVE');
   const ch = String(o.source || '').trim().toLowerCase();
   if(ch === 'live') return true;
   if(ch === 'videos' || ch === 'video' || ch === 'product cards' || ch === 'product card' || ch === 'showcase') return false;
   return !!o.creator;
 }
 function liveBadgeHtml(o, small){
-  if(!isLiveOrder(o)) return '';
-  const live = `<div class="live-badge${small?' sm':''}"><span class="lb-live"><span class="lb-dot"></span>LIVE</span>${o.creator ? `<span class="lb-name">${esc(o.creator)}</span>` : ''}</div>`;
+  const liveRow = Array.isArray(o?.prizeOrigins) ? o.prizeOrigins.find(row => row.channel === 'LIVE') : null;
+  const liveCreator = Array.isArray(o?.prizeOrigins) ? (liveRow?.creators?.[0] || '') : o?.creator;
+  const live = isLiveOrder(o) ? `<div class="live-badge${small?' sm':''}"><span class="lb-live"><span class="lb-dot"></span>LIVE</span>${liveCreator ? `<span class="lb-name">${esc(liveCreator)}</span>` : ''}</div>` : '';
   const prize = prizeEligible(o) ? `<div class="prize-badge${small?' sm':''}"><span class="pb-ic">🎁</span><span>ได้ลุ้นรางวัล</span></div>` : '';
   return live + prize;
 }
@@ -4621,6 +4626,7 @@ function wireAdmin(){
             if(Array.isArray(doc.activityLog)) prev.activityLog = prev.activityLog.concat(doc.activityLog);
           }
         });
+        prev.prizeOrigins = [...new Set(perOrderDoc ? Object.values(perOrderDoc) : [])].flatMap(doc => doc.prizeOrigins || []).filter(row => ids.includes(row.id));
         if(prev.activityLog.length > 300) prev.activityLog = prev.activityLog.slice(-300);
       }
       const staleKeys = [...refKeys].filter(k => collectOriginalIds(allExistingDocsByKey[k]).every(id => coveredIds.has(id)));
@@ -4747,6 +4753,7 @@ function wireAdmin(){
           order.verifiedBy = prev.verifiedBy || null;
         }
         if(prev.packedBy) order.packedBy = prev.packedBy;
+        if(prev.prizeOrigins?.length) order.prizeOrigins = prev.prizeOrigins.filter(row => collectOriginalIds(order).includes(row.id));
         if(Array.isArray(prev.activityLog)) order.activityLog = prev.activityLog;
         if(prev.boxPhotoAt){ order.boxPhotoAt = prev.boxPhotoAt; order.boxPhotoBy = prev.boxPhotoBy; }
         if(anyRestored) restoredCount++;
@@ -4817,46 +4824,94 @@ function isCleanSourceText(s){
   if(/^[\d\s.,\-+%฿]+$/.test(v)) return false;
   return true;
 }
-function prizeMatchesProduct(o, prodCodes){
-  if(!prodCodes || !prodCodes.length) return true;
-  const targets = prodCodes.map(normHandle);
-  const ordered = bgOrderedItems(o);
-  const allItems = (o.items || []).filter(it => !it.gift);
-  return ordered.some(it => targets.includes(normHandle(it.code))) ||
-         allItems.some(it => targets.includes(normHandle(it.code)));
+function prizeHandle(value){
+  return normHandle(value).replace(/^@+/, '');
 }
-function prizeEligibleWith(o, cfg){
-  if(!cfg || !cfg.enabled || !o) return false;
-  const creators = (cfg.creators || []).map(normHandle);
-  const products = (cfg.products || []).map(normHandle);
-  // ต้องเลือกอย่างน้อย 1 ไลฟ์ หรือ 1 สินค้า
-  if(!creators.length && !products.length) return false;
 
-  if(creators.length){
-    if(!o.creator || !isLiveOrder(o)) return false;
-    if(!creators.includes(normHandle(o.creator))) return false;
-  } else {
-    // กรณีไม่ระบุชื่อไลฟ์ แต่เลือกสินค้า: ถ้าเลือกช่องทาง LIVE ก็ต้องเป็นไลฟ์
-    if(!isLiveOrder(o) && !(cfg.sources || []).length) return false;
+function prizeLegacyCodes(o){
+  return [...new Set([...bgOrderedItems(o), ...(o.items || []).filter(it => !it.gift)]
+    .map(it => normHandle(it.code)).filter(Boolean))];
+}
+
+function prizeBkkMs(dt){
+  return dt ? Date.UTC(dt.getFullYear(), dt.getMonth(), dt.getDate(), dt.getHours()-7, dt.getMinutes(), dt.getSeconds()) : NaN;
+}
+
+function prizeReadProof(text){
+  const map = new Map();
+  let invalid = false;
+  for(const line of String(text || '').split(/\r?\n/).map(x => x.trim()).filter(Boolean)){
+    const m = line.match(/^(\d{15,25})(?:[ \t,;]+@?([A-Za-z0-9_.]{1,40}))?$/);
+    if(!m){ invalid = true; continue; }
+    const handle = prizeHandle(m[2]);
+    if(map.has(m[1]) && map.get(m[1]) !== handle){ invalid = true; continue; }
+    map.set(m[1], handle);
   }
-
-  if(!prizeMatchesProduct(o, cfg.products)) return false;
-
-  const sources = (cfg.sources || []).filter(isCleanSourceText).map(normHandle);
-  if(sources.length && !sources.includes(normHandle(o.source))) return false;
-
-  const st = parseCfgDT(cfg.start), en = parseCfgDT(cfg.end);
-  if(!st || !en) return false;
-  const t = parseOrderDateTime(o.orderDate);
-  if(!t) return false;
-  return t.getTime() >= st.getTime() && t.getTime() <= en.getTime() + 59999;
+  return {map: invalid ? new Map() : map, invalid};
 }
+
+function prizeLegacyRow(o){
+  const source = String(o.source || '');
+  // Old API records sometimes label creator-only orders LIVE. Do not trust that derived label.
+  const fromApi = normHandle(source) === 'tiktok shop api' || Array.isArray(o.shipmentRefs) || !!o.printSubmission;
+  const reported = apiPrintChannelLabel(source);
+  const channel = fromApi && reported === 'LIVE' ? '' : reported;
+  const combined = (o.originalOrderIds || []).length > 1 || String(o.orderId || '').includes(' + ');
+  return {id: String(o.orderId || ''), at: prizeBkkMs(parseOrderDateTime(o.orderDate)),
+    codes: prizeLegacyCodes(o), source, channel, fromApi,
+    creators: channel === 'LIVE' ? [prizeHandle(o.creator)].filter(Boolean) : [],
+    // Without line attribution, verification applies to a single order, never a combined parcel.
+    canVerify: !combined && (!channel || channel === 'LIVE')};
+}
+
+function prizeClassify(o, cfg, rules){
+  if(!cfg?.enabled || !o || o.cancelled) return 'none';
+  const creators = (cfg.creators || []).map(prizeHandle).filter(Boolean);
+  const products = (cfg.products || []).map(normHandle).filter(Boolean);
+  if(!creators.length && !products.length) return 'none';
+  const sources = (cfg.sources || []).filter(isCleanSourceText).map(normHandle);
+  const channels = new Set(sources.map(apiPrintChannelLabel).filter(Boolean));
+  const wantLive = creators.length > 0 || channels.has('LIVE') || !sources.length;
+  const st = rules?.st ?? prizeBkkMs(parseCfgDT(cfg.start));
+  const en = rules?.en ?? prizeBkkMs(parseCfgDT(cfg.end));
+  if(!Number.isFinite(st) || !Number.isFinite(en) || en < st) return 'none';
+  const proof = rules?.proof || prizeReadProof(cfg.verifiedLiveText).map;
+  const rows = Array.isArray(o.prizeOrigins) ? o.prizeOrigins : [prizeLegacyRow(o)];
+  let pending = false;
+  for(const row of rows){
+    if(products.length && !products.some(code => row.codes.includes(code))) continue;
+    if(!Number.isFinite(row.at) || row.at <= 0 || row.at < st || row.at > en + 59999) continue;
+
+    let channel = row.channel;
+    let handles = row.creators || [];
+    if(row.canVerify && proof.has(row.id) && (!channel || channel === 'LIVE')){
+      const verified = proof.get(row.id);
+      channel = 'LIVE';
+      // Manual evidence fills missing metadata only; it cannot overwrite a known other creator.
+      if(verified && !handles.length) handles = [verified];
+    }
+    const appliesToSource = !sources.length || channels.has(channel) ||
+      sources.includes(normHandle(row.source)) || (row.fromApi && sources.includes('tiktok shop api'));
+    if(channel === 'LIVE' && appliesToSource){
+      if(!creators.length || handles.some(h => creators.includes(h))) return 'eligible';
+      if(!handles.length) pending = true;
+      continue;
+    }
+    if(!creators.length && sources.length && !channels.has('LIVE') && appliesToSource) return 'eligible';
+    if(!creators.length && channels.has(channel) && channel !== 'LIVE') return 'eligible';
+    if(wantLive && (!channel || channel === 'UNRESOLVED' || channel === 'CONFLICT')) pending = true;
+  }
+  return pending ? 'pending' : 'none';
+}
+function prizeEligibleWith(o, cfg){ return prizeClassify(o, cfg) === 'eligible'; }
 function prizeEligible(o){ return prizeEligibleWith(o, State.prizeCfg); }
 
 function prizeCollectOptions(orders){
   const d = State.prizeDraft;
   (orders || []).forEach(o => {
-    if(o.creator && !d.knownCreators.some(x => normHandle(x) === normHandle(o.creator))) d.knownCreators.push(o.creator);
+    const liveCreators = Array.isArray(o.prizeOrigins) ?
+      o.prizeOrigins.filter(r => r.channel === 'LIVE').flatMap(r => r.creators) : (isLiveOrder(o) ? [o.creator] : []);
+    for(const handle of liveCreators) if(handle && !d.knownCreators.some(x => prizeHandle(x) === prizeHandle(handle))) d.knownCreators.push(handle);
     if(o.source && isCleanSourceText(o.source) && !d.knownSources.some(x => normHandle(x) === normHandle(o.source))) d.knownSources.push(o.source);
     bgOrderedItems(o).forEach(it => {
       if(!it.code) return;
@@ -4932,7 +4987,8 @@ function prizeDraftCfg(){
     end: document.getElementById('pz-end').value,
     creators: d.creators,
     products: d.products,
-    sources: d.sources.filter(isCleanSourceText)
+    sources: d.sources.filter(isCleanSourceText),
+    verifiedLiveText: document.getElementById('pz-live-proof').value.trim()
   };
 }
 function prizeRenderCount(){
@@ -4945,10 +5001,19 @@ function prizeRenderCount(){
   else if(en < st){ msg = '⚠ เวลาสิ้นสุดต้องไม่ก่อนเวลาเริ่ม'; warn = true; }
   else {
     const list = State.orders || [];
-    const n = list.filter(o => prizeEligibleWith(o, Object.assign({}, cfg, { enabled: true }))).length;
-    const live = list.filter(o => isLiveOrder(o)).length;
-    const noTime = list.filter(o => isLiveOrder(o) && !parseOrderDateTime(o.orderDate)).length;
-    msg = `ออเดอร์วันที่ ${fmtDateTH(State.date)}: เข้าเงื่อนไข ${n} ใบ (จากออเดอร์ไลฟ์ ${live} ใบ ทั้งหมด ${list.length} ใบ)` + (noTime ? ` · ⚠ ${noTime} ใบไม่มีเวลาสั่ง` : '');
+    const checked = prizeReadProof(cfg.verifiedLiveText);
+    const rules = {st:prizeBkkMs(st), en:prizeBkkMs(en), proof:checked.map};
+    const draft = {...cfg, enabled:true};
+    let n = 0, pending = 0;
+    for(const order of list){
+      const status = prizeClassify(order, draft, rules);
+      if(status === 'eligible') n++;
+      if(status === 'pending') pending++;
+    }
+    msg = `ชุดรับออเดอร์วันที่ ${fmtDateTH(State.date)}: เข้าเงื่อนไข ${n} ใบ จาก ${list.length} ใบ` +
+      (pending ? ` · รอยืนยัน LIVE/ครีเอเตอร์ ${pending} ใบ (ยังไม่ให้สิทธิ์)` : '') +
+      (checked.invalid ? ' · ⚠ เลขออเดอร์/ครีเอเตอร์รูปแบบไม่ถูกต้องหรือซ้ำขัดแย้ง' : '');
+    warn = !!pending || checked.invalid;
   }
   el.textContent = msg;
   el.classList.toggle('warn', warn);
@@ -4969,6 +5034,7 @@ function openPrizeModal(){
   document.getElementById('pz-end').value = c.end || '';
   document.getElementById('pz-creator-new').value = '';
   document.getElementById('pz-source-new').value = '';
+  document.getElementById('pz-live-proof').value = c.verifiedLiveText || '';
   prizeRenderChips();
   prizeRenderCount();
   promoOpen('pz');
@@ -5027,6 +5093,7 @@ async function prizeLoadRecent(){
 async function savePrizeConfig(){
   const cfg = prizeDraftCfg();
   const st = parseCfgDT(cfg.start), en = parseCfgDT(cfg.end);
+  if(prizeReadProof(cfg.verifiedLiveText).invalid){ toast('ตรวจเลขออเดอร์และ @ครีเอเตอร์ที่ยืนยันก่อนบันทึก'); return; }
   if(cfg.enabled && (!st || !en)){ toast('กรุณาเลือกช่วงเวลาที่สั่ง (ตั้งแต่ – ถึง) ให้ครบ'); return; }
   if(cfg.enabled && st && en && en < st){ toast('เวลาสิ้นสุดต้องไม่ก่อนเวลาเริ่ม'); return; }
   if(cfg.enabled && !cfg.creators.length && !cfg.products.length){ toast('กรุณาเลือกไลฟ์ หรือสินค้าที่เข้าร่วมอย่างน้อย 1 รายการ'); return; }
@@ -5055,6 +5122,7 @@ document.getElementById('pz-creator-new').onkeydown = e => { if(e.key === 'Enter
 document.getElementById('pz-source-new').onkeydown = e => { if(e.key === 'Enter'){ e.preventDefault(); prizeAddManual('source'); } };
 document.getElementById('pz-start').onchange = prizeRenderCount;
 document.getElementById('pz-end').onchange = prizeRenderCount;
+document.getElementById('pz-live-proof').oninput = prizeRenderCount;
 
 /* ============ BULK GIFT (ใส่ของแถมให้หลายออเดอร์) ============ */
 State.bulkGift = { item: null, picked: new Set() };
@@ -6882,6 +6950,43 @@ function buildSameAddressGroups(ordersList){
   return {byKey,oidToGroup};
 }
 
+function prizeApiHandles(o){
+  return [o?.creator_username,o?.creator_handle,o?.creatorUsername,o?.creatorHandle,
+    o?.creator_info?.username,o?.creator_info?.handle,o?.creator?.username,o?.creator?.handle]
+    .map(prizeHandle).filter(Boolean);
+}
+
+function buildPrizeOrigins(orders, setDefs){
+  return orders.flatMap(order => {
+    const id = String(order.id || order.order_id || '');
+    const at = Number(order.create_time) * 1000;
+    const source = 'TikTok Shop API';
+    const items = apiPrintLineItems(order);
+    const orderChannel = apiPrintChannelEvidence(order);
+    const evidence = items.map(item => apiPrintChannelEvidence(item, true));
+    const scoped = evidence.some(Boolean);
+    const manualSafe = !['VIDEO','OTHER','CONFLICT'].includes(orderChannel) &&
+      !evidence.some(ch => ['VIDEO','OTHER','CONFLICT'].includes(ch));
+    return items.map((item,index) => {
+      const code = String(item.seller_sku || item.sellerSku || item.sku_id || '').trim();
+      const set = setDefs.byCode[code] || setDefs.byName[normName(item.product_name || item.sku_name || code)];
+      const channel = scoped ? (evidence[index] || 'UNRESOLVED') : orderChannel;
+      const rowHandles = prizeApiHandles(item);
+      const creators = channel === 'LIVE' ?
+        [...new Set(rowHandles.length ? rowHandles : manualSafe ? prizeApiHandles(order) : [])] : [];
+      return {id, at: Number.isFinite(at) ? at : 0, codes:[...new Set([code,...(set?.components || []).map(c=>c.code)].map(normHandle).filter(Boolean))],
+        source, fromApi:true, channel, creators, canVerify: manualSafe && (!channel || channel === 'LIVE')};
+    });
+  });
+}
+
+function prizeOriginsForSync(incoming, previous, groupIds){
+  const oldRows = Array.isArray(previous?.prizeOrigins) ? previous.prizeOrigins : [];
+  const covered = new Set(incoming.map(item => item.id));
+  // Retain provenance if a subsequent response omits an entire original order's line array.
+  return [...incoming, ...oldRows.filter(item => groupIds.includes(item.id) && !covered.has(item.id))];
+}
+
 // ฟังก์ชันซิงค์และอัปเดตเลขพัสดุเข้าคิวแพ็คของ PackCheck อัตโนมัติ (รองรับจัดกลุ่มตามพัสดุจริงของ TikTok/เลขพัสดุเดียวกัน)
 async function upsertApiOrdersToPackCheck(apiOrdersList, silent = false, autoDone = false, targetDate = null, respectForceGroupKey = false){
   if(!apiOrdersList || !apiOrdersList.length) return;
@@ -6941,6 +7046,7 @@ async function upsertApiOrdersToPackCheck(apiOrdersList, silent = false, autoDon
     });
 
     prevDoc = combineApiPreviousDocuments([...matchedPrevKeys].map(k => existingDocsByKey[k]), origIds);
+    const prizeOrigins = prizeOriginsForSync(buildPrizeOrigins(validGroup, setDefs), prevDoc, origIds);
     const mergedItems = [];
     const mergedOrderedSkus = [];
     let bestTracking = '';
@@ -6990,7 +7096,7 @@ async function upsertApiOrdersToPackCheck(apiOrdersList, silent = false, autoDon
 
     if(prevDoc){
       // คืนสถานะการสแกนเดิม + อัปเดต Tracking Number ใหม่
-      let changed = submitted;
+      let changed = submitted || JSON.stringify(prevDoc.prizeOrigins || []) !== JSON.stringify(prizeOrigins);
       const shipmentRefs=apiShipmentRefs(validGroup);
       if(shipmentRefs.length && JSON.stringify(prevDoc.shipmentRefs)!==JSON.stringify(shipmentRefs))changed=true;
       if(bestTracking && prevDoc.tracking !== bestTracking){ updatedTrkCount++; changed = true; }
@@ -7017,6 +7123,7 @@ async function upsertApiOrdersToPackCheck(apiOrdersList, silent = false, autoDon
         tracking: bestTracking || prevDoc.tracking || '',
         orderDate: bestOrderDate || prevDoc.orderDate || '',
         creator: bestCreator || prevDoc.creator || '',
+        prizeOrigins,
         orderedSkus: mergedOrderedSkus,
         items: mergedItems,
         packedBy: autoDone ? (prevDoc.packedBy || State.staffName || 'ระบบ API') : prevDoc.packedBy,
@@ -7038,6 +7145,7 @@ async function upsertApiOrdersToPackCheck(apiOrdersList, silent = false, autoDon
         orderDate: bestOrderDate,
         source: bestCreator ? 'LIVE' : 'TikTok Shop API',
         creator: bestCreator,
+        prizeOrigins,
         orderedSkus: mergedOrderedSkus,
         items: mergedItems,
         status: 'pending',
@@ -7222,6 +7330,7 @@ function combineApiPreviousDocuments(documents, nextIds){
   if(distinct.length === 1) return JSON.parse(JSON.stringify(distinct[0]));
   const combined = { ...distinct[0], items: [], originalOrderIds: [...seen].sort(),
     activityLog: distinct.flatMap(d => d.activityLog || []),
+    prizeOrigins: distinct.flatMap(d => d.prizeOrigins || []),
     itemsManuallyEdited: distinct.some(d => d.itemsManuallyEdited) };
   for(const doc of distinct){
     for(const item of doc.items || []){
