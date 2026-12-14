@@ -901,6 +901,47 @@ body.pc-scanner-open .feedback,body.pc-scanner-open .toast{z-index:1300;}
 }
 
 </style>
+
+<style id="pc-prize-easy-style">
+#prize-modal .modal-card{width:min(96vw,1080px);max-width:1080px}
+#prize-modal .pz-next-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+#prize-modal .pz-next-head p{margin-bottom:0}
+#prize-modal .pz-next-footer{padding:10px 22px 14px}
+.pz-next-footer>.btn{min-height:44px}
+.pz-mode{display:flex;align-items:flex-start;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+.pz-mode [aria-pressed=true]{color:var(--accent);background:var(--accent-soft);border:1px solid var(--accent)}
+#prize-modal .promo-range fieldset{flex:1 1 100%}
+#prize-modal .promo-range input[type=time]{min-width:108px}
+#prize-modal #pz-copy-pending{margin-bottom:8px;font-size:12px;min-height:38px}
+.pz-next-filters #pz-load-more{margin-top:7px;font-size:12px;min-height:40px}
+#prize-modal .pz-next-review h3{margin-bottom:6px}
+#prize-modal #pz-count{line-height:1.45}
+.pz-result-switch{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:10px 0}
+.pz-result-switch button{border:1px solid var(--border);background:white;color:var(--text);border-radius:13px;text-align:left;padding:9px 12px;cursor:pointer;font:inherit;font-size:13px}
+.pz-result-switch button[aria-pressed=true]{border-color:var(--accent);background:var(--accent-soft)}
+.pz-result-switch b{display:block;font-size:23px;color:var(--accent)}
+.pz-result-switch [data-pz-view=pending] b{color:#9a531d}
+#pz-result-list{max-height:44vh;overflow:auto;overscroll-behavior:contain;border:1px solid var(--border);border-radius:12px}
+.pz-result-row{padding:8px 10px;border-bottom:1px solid var(--border);min-width:0;font-size:12px}
+.pz-result-row:last-child{border:0}
+.pz-result-row>div:first-child{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.pz-result-row strong{overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.pz-result-row small{display:block;color:var(--muted);margin:4px 0}
+.pz-result-row button{min-height:36px;padding:5px 9px;font-size:12px}
+.pz-result-row input{width:100%;min-height:36px;margin:3px 0 7px;padding:5px 9px}
+.pz-result-row label{display:block}
+.pz-result-nav{display:flex;align-items:center;justify-content:space-between;gap:6px;margin-top:7px;font-size:12px}
+#pz-proof-details{margin-top:10px}
+#pz-live-proof{margin-top:5px;padding:8px;border:1px solid var(--border);border-radius:10px;font:inherit;color:var(--text)}
+@media(min-width:900px){
+ #prize-modal .pz-next-body{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:start;gap:12px}
+ #prize-modal .pz-next-review{position:sticky;top:0;margin:0}
+}
+@media(max-width:560px){
+ #prize-modal .pz-next-head,#prize-modal .pz-next-footer{padding-inline:12px}
+ #pz-result-list{max-height:315px}
+}
+</style>
 </head>
 <body>
 <div id="app">
@@ -1018,23 +1059,43 @@ body.pc-scanner-open .feedback,body.pc-scanner-open .toast{z-index:1300;}
       <div id="bg-list" class="bg-list"></div>
       </section></div><footer><div id="bg-count"></div><div class="row"><button id="bg-cancel" class="btn secondary">ปิด</button><button id="bg-apply" class="btn">ใส่ของแถม</button></div></footer></div></div>
   <div id="prize-modal" class="modal-overlay">
-    <div class="modal-card wide">
-      
-    <header><h2>ตั้งค่าลุ้นรางวัล</h2><label class="pz-switch"><input type="checkbox" id="pz-enabled"> เปิดใช้งานแคมเปญ</label></header><div class="promo-body">
-    <section class="promo-section"><h3>เวลาที่ลูกค้าสั่งซื้อ</h3><div class="promo-chips" id="pz-period"></div><div class="promo-range"><fieldset><legend>เริ่มต้น</legend><input type="date" aria-label="วันที่เริ่มต้น" id="pz-start-day"><input type="time" aria-label="เวลาเริ่มต้น" id="pz-start-clock"><input type="hidden" id="pz-start"></fieldset><fieldset><legend>สิ้นสุด</legend><input type="date" aria-label="วันที่สิ้นสุด" id="pz-end-day"><input type="time" aria-label="เวลาสิ้นสุด" id="pz-end-clock"><input type="hidden" id="pz-end"></fieldset></div></section>
-    <section class="promo-section"><h3>ช่องทางที่เข้าร่วม</h3><p>เว้นว่างเพื่อรวมทุกช่องทาง</p><div id="pz-sources" class="pz-chips"></div>
+    <div class="modal-card wide" role="dialog" aria-modal="true" aria-labelledby="pz-title">
+      <header class="pz-next-head"><div><h2 id="pz-title">ลุ้นรางวัล</h2><p>ตั้งเงื่อนไขและตรวจรายชื่อก่อนบันทึก</p></div><label class="pz-switch"><input type="checkbox" id="pz-enabled"> เปิดใช้งานแคมเปญ</label></header>
+      <div class="promo-body pz-next-body">
+        <div class="pz-next-filters">
+          <section class="promo-section"><h3>1. ลูกค้าสั่งซื้อช่วงไหน</h3><p>ใช้เวลาประเทศไทย ไม่ใช่วันที่รับออเดอร์เข้า PackCheck</p><div class="promo-chips" id="pz-period"></div><div class="promo-range"><fieldset><legend>เริ่มต้น</legend><input type="date" aria-label="วันที่เริ่มต้น" id="pz-start-day"><input type="time" aria-label="เวลาเริ่มต้น" id="pz-start-clock"><input type="hidden" id="pz-start"></fieldset><fieldset><legend>สิ้นสุด</legend><input type="date" aria-label="วันที่สิ้นสุด" id="pz-end-day"><input type="time" aria-label="เวลาสิ้นสุด" id="pz-end-clock"><input type="hidden" id="pz-end"></fieldset></div></section>
+          <section class="promo-section">
+            <div class="pz-mode"><button type="button" id="pz-live-mode" class="btn secondary" aria-pressed="false">เฉพาะ LIVE</button>
+            <details id="pz-advanced" class="promo-catalog"><summary>ช่องทางอื่น</summary><p>เว้นว่างเพื่อรวมทุกช่องทาง</p><div id="pz-sources" class="pz-chips"></div>
       <div class="pz-addrow"><input type="text" id="pz-source-new" placeholder="เพิ่มช่องทางเอง เช่น LIVE, TikTok Shop" autocomplete="off"><button class="btn secondary" id="pz-source-add">+ เพิ่ม</button></div>
-      </section>
-    <section class="promo-section"><h3>ไลฟ์ที่เข้าร่วม</h3><div id="pz-creators" class="pz-chips"></div>
-      <div class="pz-addrow"><input type="text" id="pz-creator-new" placeholder="เพิ่มชื่อไลฟ์เอง เช่น maphway8" autocomplete="off"><button class="btn secondary" id="pz-creator-add">+ เพิ่ม</button></div>
-      </section>
-    <section class="promo-section"><h3>สินค้าที่ร่วมลุ้นรางวัล</h3><p>เลือกไลฟ์หรือสินค้าอย่างน้อยหนึ่งรายการ</p><div id="pz-products" class="pz-chips"></div><select hidden id="pz-product-select"></select><button hidden id="pz-product-add"></button><details class="promo-catalog" id="pz-catalog"><summary>เลือกสินค้าเพิ่มเติม</summary><input type="search" aria-label="ค้นหาสินค้า" placeholder="ค้นหาชื่อสินค้า หรือ SKU"><div class="promo-results"></div><button type="button" class="btn secondary promo-more">แสดงเพิ่ม</button></details></section>
-    <details class="promo-catalog promo-section"><summary>ยืนยันออเดอร์ LIVE จาก Seller Center</summary>
-      <p>ใช้เฉพาะรายการที่ตรวจแล้ว กรอกเลขออเดอร์และ @ครีเอเตอร์ คั่นด้วยจุลภาค หนึ่งออเดอร์ต่อบรรทัด ระบบยังตรวจสินค้าและเวลาตามกติกาเดิม</p>
-      <textarea id="pz-live-proof" aria-label="เลขออเดอร์ LIVE และครีเอเตอร์ที่ยืนยันแล้ว" rows="4" maxlength="30000" style="width:100%;box-sizing:border-box" placeholder="เลขออเดอร์, @ครีเอเตอร์"></textarea></details>
-    <button class="btn secondary" id="pz-load-more" style="width:100%;margin-bottom:10px">🔄 ดึงรายชื่อไลฟ์/สินค้าจากออเดอร์ย้อนหลัง 7 วัน</button>
-      </div><footer><div id="pz-count"></div></footer><div class="row promo-actions"><button class="btn secondary" id="pz-cancel">ยกเลิก</button><button class="btn" id="pz-save">บันทึก</button>
+      </details></div>
+            <h3>2. ไลฟ์ของใคร</h3><div id="pz-creators" class="pz-chips"></div>
+      <div class="pz-addrow"><input type="text" id="pz-creator-new" placeholder="พิมพ์ @ชื่อครีเอเตอร์" autocomplete="off"><button class="btn secondary" id="pz-creator-add">+ เพิ่ม</button></div>
+      
+            <button class="btn secondary" id="pz-load-more" type="button">ดึงรายชื่อไลฟ์และสินค้าย้อนหลัง 7 วัน</button>
+          </section>
+          <section class="promo-section"><h3>3. ซื้อสินค้าอะไร</h3><p>ค้นด้วย SKU หรือชื่อสินค้า</p><div id="pz-products" class="pz-chips"></div><select hidden id="pz-product-select"></select><button hidden id="pz-product-add"></button><details class="promo-catalog" id="pz-catalog"><summary>ค้นหาและเลือกสินค้า</summary><input type="search" aria-label="ค้นหาสินค้า" placeholder="ค้นหาชื่อสินค้า หรือ SKU"><div class="promo-results"></div><button type="button" class="btn secondary promo-more">แสดงเพิ่ม</button></details></section>
+        </div>
+        <section class="promo-section pz-next-review" aria-labelledby="pz-results-heading">
+          <h3 id="pz-results-heading">ตรวจสิทธิ์ก่อนบันทึก</h3>
+          <p id="pz-count" role="status"></p>
+          <div class="pz-result-switch" id="pz-result-switch">
+            <button type="button" data-pz-view="eligible" aria-pressed="true"><b id="pz-eligible">–</b>เข้าเงื่อนไข</button>
+            <button type="button" data-pz-view="pending" aria-pressed="false"><b id="pz-pending">–</b>รอตรวจ LIVE</button>
+          </div>
+          <p id="pz-review-hint"></p>
+          <button type="button" class="btn secondary" id="pz-copy-pending" hidden>คัดลอกเลขออเดอร์ที่รอตรวจทั้งหมด</button>
+          <div id="pz-result-list" tabindex="0" aria-label="รายการออเดอร์"></div>
+          <div class="pz-result-nav" id="pz-result-nav" hidden><button type="button" id="pz-prev" class="btn secondary">ก่อนหน้า</button><span id="pz-page"></span><button type="button" id="pz-next" class="btn secondary">ถัดไป</button></div>
+          <details id="pz-proof-details" class="promo-catalog">
+            <summary>ยืนยันออเดอร์ LIVE จาก Seller Center</summary>
+            <p>เปิดรายละเอียดออเดอร์ใน Seller Center แล้วตรวจป้าย LIVE และครีเอเตอร์ของสินค้าที่ร่วมรายการ ก่อนยืนยันใน PackCheck</p>
+            <label for="pz-live-proof">วางรายการที่ตรวจแล้ว (เลขออเดอร์, @ครีเอเตอร์ แยกบรรทัด)</label>
+            <textarea id="pz-live-proof" aria-label="เลขออเดอร์ LIVE และครีเอเตอร์ที่ยืนยันแล้ว" rows="4" maxlength="30000" style="width:100%;box-sizing:border-box" placeholder="เลขออเดอร์, @ครีเอเตอร์"></textarea>
+          </details>
+        </section>
       </div>
+      <footer class="row promo-actions pz-next-footer"><button type="button" class="btn secondary" id="pz-cancel">ยกเลิก</button><button type="button" class="btn" id="pz-save">บันทึก</button></footer>
     </div>
   </div>
   <div id="edit-order-modal" class="modal-overlay">
@@ -4864,7 +4925,7 @@ function prizeLegacyRow(o){
     canVerify: !combined && (!channel || channel === 'LIVE')};
 }
 
-function prizeClassify(o, cfg, rules){
+function prizeClassify(o, cfg, rules, collect){
   if(!cfg?.enabled || !o || o.cancelled) return 'none';
   const creators = (cfg.creators || []).map(prizeHandle).filter(Boolean);
   const products = (cfg.products || []).map(normHandle).filter(Boolean);
@@ -4878,6 +4939,7 @@ function prizeClassify(o, cfg, rules){
   const proof = rules?.proof || prizeReadProof(cfg.verifiedLiveText).map;
   const rows = Array.isArray(o.prizeOrigins) ? o.prizeOrigins : [prizeLegacyRow(o)];
   let pending = false;
+  const hit = (status, row) => { if(collect) collect(status, row); if(status === 'pending') pending = true; return status; };
   for(const row of rows){
     if(products.length && !products.some(code => row.codes.includes(code))) continue;
     if(!Number.isFinite(row.at) || row.at <= 0 || row.at < st || row.at > en + 59999) continue;
@@ -4893,13 +4955,13 @@ function prizeClassify(o, cfg, rules){
     const appliesToSource = !sources.length || channels.has(channel) ||
       sources.includes(normHandle(row.source)) || (row.fromApi && sources.includes('tiktok shop api'));
     if(channel === 'LIVE' && appliesToSource){
-      if(!creators.length || handles.some(h => creators.includes(h))) return 'eligible';
-      if(!handles.length) pending = true;
+      if(!creators.length || handles.some(h => creators.includes(h))) return hit('eligible',row);
+      if(!handles.length) hit('pending',row);
       continue;
     }
-    if(!creators.length && sources.length && !channels.has('LIVE') && appliesToSource) return 'eligible';
-    if(!creators.length && channels.has(channel) && channel !== 'LIVE') return 'eligible';
-    if(wantLive && (!channel || channel === 'UNRESOLVED' || channel === 'CONFLICT')) pending = true;
+    if(!creators.length && sources.length && !channels.has('LIVE') && appliesToSource) return hit('eligible',row);
+    if(!creators.length && channels.has(channel) && channel !== 'LIVE') return hit('eligible',row);
+    if(wantLive && (!channel || channel === 'UNRESOLVED' || channel === 'CONFLICT')) hit('pending',row);
   }
   return pending ? 'pending' : 'none';
 }
@@ -4932,16 +4994,18 @@ function prizeRenderChips(){
   const mk = (kind, known, selected) => {
     const cleanKnown = kind === 'source' ? known.filter(isCleanSourceText) : known;
     const cleanSel = kind === 'source' ? selected.filter(isCleanSourceText) : selected;
-    const all = [...cleanKnown];
-    cleanSel.forEach(x => { if(!all.some(k => normHandle(k) === normHandle(x))) all.push(x); });
+    const key = kind === 'creator' ? prizeHandle : normHandle;
+    const all = [...new Map(cleanKnown.map(x=>[key(x),x])).values()];
+    cleanSel.forEach(x => { if(!all.some(k => key(k) === key(x))) all.push(x); });
     if(!all.length) return '<span class="pz-empty">ยังไม่มีรายชื่อ — เพิ่มเองด้านล่าง หรือกดดึงจากออเดอร์</span>';
     return all.map(x => {
-      const on = cleanSel.some(sx => normHandle(sx) === normHandle(x));
+      const on = cleanSel.some(sx => key(sx) === key(x));
       return `<label class="pz-chip${on?' on':''}"><input type="checkbox" data-pzkind="${kind}" value="${esc(x)}" ${on?'checked':''}>${esc(x)}</label>`;
     }).join('');
   };
   document.getElementById('pz-creators').innerHTML = mk('creator', d.knownCreators, d.creators);
   document.getElementById('pz-sources').innerHTML = mk('source', d.knownSources, d.sources);
+  document.getElementById('pz-live-mode').setAttribute('aria-pressed', String(d.sources.length === 1 && normHandle(d.sources[0]) === 'live'));
 
   // สินค้าที่ร่วมรายการลุ้นรางวัล
   const prodWrap = document.getElementById('pz-products');
@@ -4971,10 +5035,12 @@ function prizeRenderChips(){
   document.querySelectorAll('#prize-modal input[data-pzkind]').forEach(cb => {
     cb.onchange = () => {
       const list = cb.dataset.pzkind === 'creator' ? d.creators : d.sources;
-      const i = list.findIndex(x => normHandle(x) === normHandle(cb.value));
+      const key = cb.dataset.pzkind === 'creator' ? prizeHandle : normHandle;
+      const i = list.findIndex(x => key(x) === key(cb.value));
       if(cb.checked && i < 0) list.push(cb.value);
       if(!cb.checked && i >= 0) list.splice(i, 1);
       prizeRenderChips();
+      Array.from(document.querySelectorAll('#prize-modal input[data-pzkind]')).find(x=>x.dataset.pzkind===cb.dataset.pzkind && x.value===cb.value)?.focus();
       prizeRenderCount();
     };
   });
@@ -4991,39 +5057,154 @@ function prizeDraftCfg(){
     verifiedLiveText: document.getElementById('pz-live-proof').value.trim()
   };
 }
+const prizeReview = {view:'eligible', page:0, eligible:[], pending:[], valid:false};
 function prizeRenderCount(){
   const el = document.getElementById('pz-count');
   const cfg = prizeDraftCfg();
-  const st = parseCfgDT(cfg.start), en = parseCfgDT(cfg.end);
-  let msg = '', warn = false;
-  if(!cfg.creators.length && !cfg.products.length){ msg = '⚠ กรุณาเลือกไลฟ์ หรือเลือกสินค้าที่เข้าร่วมอย่างน้อย 1 รายการ'; warn = true; }
-  else if(!st || !en){ msg = '⚠ ยังไม่ได้เลือกช่วงเวลา (ตั้งแต่ – ถึง)'; warn = true; }
-  else if(en < st){ msg = '⚠ เวลาสิ้นสุดต้องไม่ก่อนเวลาเริ่ม'; warn = true; }
+  const st = prizeBkkMs(parseCfgDT(cfg.start)), en = prizeBkkMs(parseCfgDT(cfg.end));
+  const checked = prizeReadProof(cfg.verifiedLiveText);
+  const list = State.orders || [];
+  let msg = '';
+  prizeReview.valid = false;
+  prizeReview.eligible = [];
+  prizeReview.pending = [];
+  prizeReview.page = 0;
+  if(!cfg.creators.length && !cfg.products.length) msg = 'เลือกครีเอเตอร์หรือสินค้าอย่างน้อย 1 รายการ';
+  else if(!Number.isFinite(st) || !Number.isFinite(en)) msg = 'เลือกวันและเวลาเริ่ม–สิ้นสุด';
+  else if(en < st) msg = 'เวลาสิ้นสุดต้องไม่ก่อนเวลาเริ่ม';
+  else if(checked.invalid) msg = 'ตรวจหลักฐาน: มีบรรทัดรูปแบบไม่ถูกต้อง หรือเลขออเดอร์ซ้ำแต่ครีเอเตอร์ไม่ตรงกัน';
   else {
-    const list = State.orders || [];
-    const checked = prizeReadProof(cfg.verifiedLiveText);
-    const rules = {st:prizeBkkMs(st), en:prizeBkkMs(en), proof:checked.map};
     const draft = {...cfg, enabled:true};
-    let n = 0, pending = 0;
+    const rules = {st,en,proof:checked.map};
     for(const order of list){
-      const status = prizeClassify(order, draft, rules);
-      if(status === 'eligible') n++;
-      if(status === 'pending') pending++;
+      const rows = [];
+      const status = prizeClassify(order, draft, rules, (kind,row)=>rows.push({kind,row}));
+      if(status === 'none') continue;
+      const unique = new Map();
+      for(const {kind,row} of rows){
+        if(kind !== status) continue;
+        const prev = unique.get(row.id);
+        unique.set(row.id, prev ? {...prev,codes:[...new Set([...prev.codes,...row.codes])],canVerify:prev.canVerify && row.canVerify} : row);
+      }
+      prizeReview[status].push({id:String(order.orderId || ''), rows:[...unique.values()]});
     }
-    msg = `ชุดรับออเดอร์วันที่ ${fmtDateTH(State.date)}: เข้าเงื่อนไข ${n} ใบ จาก ${list.length} ใบ` +
-      (pending ? ` · รอยืนยัน LIVE/ครีเอเตอร์ ${pending} ใบ (ยังไม่ให้สิทธิ์)` : '') +
-      (checked.invalid ? ' · ⚠ เลขออเดอร์/ครีเอเตอร์รูปแบบไม่ถูกต้องหรือซ้ำขัดแย้ง' : '');
-    warn = !!pending || checked.invalid;
+    prizeReview.valid = true;
+    msg = 'ตรวจจากชุดรับออเดอร์วันที่ '+fmtDateTH(State.date)+' • '+list.length+' ใบ'+(cfg.enabled?'':' • แคมเปญยังปิด');
   }
   el.textContent = msg;
-  el.classList.toggle('warn', warn);
+  el.classList.toggle('warn', !prizeReview.valid);
+  prizeDrawReview();
 }
+
+function prizeDrawReview(){
+  const get = id => document.getElementById(id);
+  const view = prizeReview.view;
+  const list = prizeReview[view];
+  const size = 8, pages = Math.max(1,Math.ceil(list.length/size));
+  prizeReview.page = Math.min(prizeReview.page,pages-1);
+  get('pz-eligible').textContent = prizeReview.valid ? prizeReview.eligible.length : '–';
+  get('pz-pending').textContent = prizeReview.valid ? prizeReview.pending.length : '–';
+  get('pz-result-switch').querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed', String(b.dataset.pzView===view)));
+  const box = get('pz-result-list');
+  box.replaceChildren();
+  box.scrollTop = 0;
+  box.hidden = !list.length;
+  get('pz-copy-pending').hidden = view!=='pending' || !list.some(x=>x.rows.some(r=>r.id));
+  get('pz-review-hint').textContent = !prizeReview.valid ? '' : view==='pending'
+    ? list.length ? 'ยังไม่ได้สิทธิ์ ตรวจรายละเอียดออเดอร์ใน Seller Center ก่อนยืนยัน' : 'ไม่มีรายการรอยืนยันในชุดนี้'
+    : list.length ? 'นับตามรายการ PackCheck ไม่ซ้ำใบที่รวมพัสดุแล้ว' : 'ยังไม่มีออเดอร์เข้าเงื่อนไขในชุดนี้';
+  get('pz-result-nav').hidden = pages < 2;
+  get('pz-page').textContent = (prizeReview.page+1)+' / '+pages;
+  get('pz-prev').disabled = !prizeReview.page;
+  get('pz-next').disabled = prizeReview.page >= pages-1;
+
+  for(const {id,rows} of list.slice(prizeReview.page*size,(prizeReview.page+1)*size)){
+    for(const row of rows){
+      const item = document.createElement('div');
+      item.className='pz-result-row';
+      const top = document.createElement('div'), name = document.createElement('strong');
+      name.textContent = row.id || id || 'ไม่พบเลขออเดอร์';
+      top.append(name);
+      const desc = document.createElement('small');
+      const at = new Date(row.at + 7*3600000).toISOString();
+      desc.textContent = at.slice(0,10).split('-').reverse().join('/')+' '+at.slice(11,16)+(row.codes.length?' · '+row.codes.map(x=>x.toUpperCase()).join(', '):'');
+      if(view === 'pending'){
+        const copy = promoButton('คัดลอกเลข', async ()=>{
+          try{ await navigator.clipboard.writeText(row.id || id); copy.textContent='คัดลอกแล้ว'; }
+          catch{ toast('คัดลอกอัตโนมัติไม่ได้ เลือกและคัดลอกเลขออเดอร์จากรายการ'); }
+        });
+        copy.className = 'btn secondary';
+        top.append(copy);
+      }
+      item.append(top,desc);
+      if(view === 'pending'){
+        const can = row.canVerify && /^\d{15,25}$/.test(row.id);
+        if(can){
+          const detail = document.createElement('details');
+          const summary = document.createElement('summary');
+          summary.textContent='ยืนยันหลังตรวจใน Seller Center';
+          const form = document.createElement('form');
+          const label = document.createElement('label'), input = document.createElement('input');
+          label.textContent='@ครีเอเตอร์ที่แสดงในรายละเอียดสินค้านี้';
+          input.required=true; input.maxLength=41; input.autocomplete='off'; input.placeholder='@ชื่อครีเอเตอร์';
+          label.append(input);
+          const commit = document.createElement('button');
+          commit.type='submit'; commit.className='btn secondary'; commit.textContent='เพิ่มผลตรวจในฉบับร่าง';
+          form.append(label,commit); detail.append(summary,form); item.append(detail);
+          form.onsubmit=e=>{
+            e.preventDefault();
+            const raw = input.value.trim();
+            if(!/^@?[A-Za-z0-9_.]{1,40}$/.test(raw)){toast('กรอก @ครีเอเตอร์ตามที่แสดงใน Seller Center');return;}
+            const handle = prizeHandle(raw), cfg = prizeDraftCfg();
+            const proof = prizeReadProof(cfg.verifiedLiveText);
+            if(proof.invalid || (proof.map.has(row.id) && proof.map.get(row.id) && proof.map.get(row.id)!==handle)){
+              toast('มีหลักฐานเก่าที่ไม่ตรงกัน ตรวจในช่องวางรายการก่อน'); return;
+            }
+            proof.map.set(row.id,handle);
+            const next = [...proof.map].map(([k,v])=>k+(v?', @'+v:'')).join('\n');
+            if(next.length > get('pz-live-proof').maxLength){toast('รายการยืนยันยาวเกินกำหนด');return;}
+            get('pz-live-proof').value=next;
+            prizeRenderCount();
+            get('pz-result-switch').querySelector('[data-pz-view="pending"]').focus();
+            toast('เพิ่มผลตรวจในฉบับร่างแล้ว ยังไม่ได้บันทึก');
+          };
+        }else{
+          const note=document.createElement('small');
+          note.textContent='ข้อมูลออเดอร์แยกรายสินค้าไม่พอ จึงยังยืนยันจากหน้านี้ไม่ได้';
+          item.append(note);
+        }
+      }
+      box.append(item);
+    }
+  }
+}
+document.getElementById('pz-live-mode').onclick=()=>{
+  State.prizeDraft.sources = ['LIVE'];
+  prizeRenderChips();
+  prizeRenderCount();
+};
+document.getElementById('pz-result-switch').onclick=e=>{
+  const button=e.target.closest('button[data-pz-view]');
+  if(!button) return;
+  prizeReview.view=button.dataset.pzView;
+  prizeReview.page=0;
+  prizeDrawReview();
+};
+document.getElementById('pz-prev').onclick=()=>{prizeReview.page--;prizeDrawReview();};
+document.getElementById('pz-next').onclick=()=>{prizeReview.page++;prizeDrawReview();};
+document.getElementById('pz-copy-pending').onclick=async()=>{
+  const ids=[...new Set(prizeReview.pending.flatMap(x=>x.rows.map(r=>r.id).filter(id=>/^\d{15,25}$/.test(id))))];
+  if(!ids.length) return;
+  try{await navigator.clipboard.writeText(ids.join('\n'));toast('คัดลอก '+ids.length+' เลขออเดอร์แล้ว');}
+  catch{toast('คัดลอกอัตโนมัติไม่ได้ เลือกและคัดลอกจากรายการ');}
+};
+document.getElementById('pz-enabled').onchange=prizeRenderCount;
 function openPrizeModal(){
   const c = State.prizeCfg || {};
   State.prizeDraft = {
-    creators: [...(c.creators || [])],
+    creators: [...new Set((c.creators || []).map(prizeHandle).filter(Boolean))],
     products: [...(c.products || [])],
-    sources: [...(c.sources || [])].filter(isCleanSourceText),
+    sources: [...(State.prizeCfg ? (c.sources || []) : ['LIVE'])].filter(isCleanSourceText),
     knownCreators: [...(c.knownCreators || [])],
     knownProducts: [...(c.knownProducts || [])],
     knownSources: [...(c.knownSources || [])].filter(isCleanSourceText)
@@ -5035,6 +5216,10 @@ function openPrizeModal(){
   document.getElementById('pz-creator-new').value = '';
   document.getElementById('pz-source-new').value = '';
   document.getElementById('pz-live-proof').value = c.verifiedLiveText || '';
+  document.getElementById('pz-proof-details').open = false;
+  document.getElementById('pz-advanced').open = !!(State.prizeCfg && !(c.sources?.length === 1 && normHandle(c.sources[0]) === 'live'));
+  prizeReview.view = 'eligible';
+  prizeReview.page = 0;
   prizeRenderChips();
   prizeRenderCount();
   promoOpen('pz');
@@ -5049,14 +5234,16 @@ function openPrizeModal(){
 function closePrizeModal(){ document.getElementById('prize-modal').classList.remove('show'); }
 function prizeAddManual(kind){
   const inp = document.getElementById(kind === 'creator' ? 'pz-creator-new' : 'pz-source-new');
-  const v = inp.value.trim();
+  const v = kind === "creator" ? prizeHandle(inp.value) : inp.value.trim();
   if(!v) return;
   if(kind === 'source' && !isCleanSourceText(v)){ toast('ชื่อช่องทางไม่ถูกต้อง'); return; }
+  if(kind === 'creator' && !/^[a-z0-9_.]{1,40}$/.test(v)){ toast('กรอก @ชื่อครีเอเตอร์ให้ถูกต้อง'); return; }
   const d = State.prizeDraft;
+  const key = kind === 'creator' ? prizeHandle : normHandle;
   const known = kind === 'creator' ? d.knownCreators : d.knownSources;
   const sel = kind === 'creator' ? d.creators : d.sources;
-  if(!known.some(x => normHandle(x) === normHandle(v))) known.push(v);
-  if(!sel.some(x => normHandle(x) === normHandle(v))) sel.push(v);
+  if(!known.some(x => key(x) === key(v))) known.push(v);
+  if(!sel.some(x => key(x) === key(v))) sel.push(v);
   inp.value = '';
   prizeRenderChips();
   prizeRenderCount();
@@ -9025,6 +9212,7 @@ function promoButton(text, click, selected){
 }
 function promoOpen(p){
   const day=State.date || todayStr();
+  const yesterday=new Date(Date.parse(todayStr()+'T00:00:00Z')-86400000).toISOString().slice(0,10);
   const renderRange=()=>{
     for(const k of ['start','end']){
       const id=p+'-'+k, [d,t]=promoEl(id).value.split('T');
@@ -9045,8 +9233,9 @@ function promoOpen(p){
       promoEl(id+'-clock').onchange=update;
     }
     const presets=[['ทั้งวัน '+fmtDateTH(day),'00:00','23:59'],['ช่วงเช้า','00:00','11:59'],['ช่วงบ่าย–ค่ำ','12:00','23:59'],['ล้างเวลา','','']];
-    promoEl(p+'-period').replaceChildren(...presets.map(([label,start,end])=>{
-      const a=start?day+'T'+start:'', b=end?day+'T'+end:'';
+    if(p==='pz') presets.splice(1,0,['เมื่อวาน '+fmtDateTH(yesterday),'00:00','23:59',yesterday]);
+    promoEl(p+'-period').replaceChildren(...presets.map(([label,start,end,d=day])=>{
+      const a=start?d+'T'+start:'', b=end?d+'T'+end:'';
       return promoButton(label,()=>{
         promoEl(p+'-start').value=a; promoEl(p+'-end').value=b;
         promoEl(p+'-end').dispatchEvent(new Event('change')); renderRange();
