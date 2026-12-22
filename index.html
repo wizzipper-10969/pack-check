@@ -1863,8 +1863,8 @@ const State = {
   printQty: {}, // code -> qty to print
   printSearch: '',
   photoCache: {}, // code -> dataURL or null
-  dailySummary: [], // [{code,name,qty}] — total ordered qty per product for the selected date
-  summaryExpanded: false,
+  dailySummary: [], // [{code,name,packed,required,remaining}] for the selected receiving batch
+  summaryExpanded: true,
   pendingPhotos: [], // [{id, dataUrl, fileName}] unmatched bulk-upload photos awaiting manual assignment
   setList: [], // [{code,name,components:[{code,name,qty}]}]
   setForm: null, // working draft {code,name,components:[{code,name,qty}]} or null when not editing
@@ -2350,6 +2350,27 @@ async function render(){
 }
 
 /* ============ STAFF: LIST ============ */
+// Packing progress for the selected receiving batch (including carried-over orders).
+function buildDailyPackSummary(orders){
+  const bySku = new Map();
+  const count = v => Math.max(0, Math.trunc(Number(v) || 0));
+  for(const o of orders){
+    if(o.cancelled) continue;
+    for(const it of (o.items || [])){
+      const code = String(it.code ?? '').trim();
+      const key = orderItemSku(code);
+      const required = count(it.qtyRequired);
+      if(!key || !required) continue;
+      if(!bySku.has(key)) bySku.set(key, {code, name:it.name || code, packed:0, required:0});
+      const row = bySku.get(key);
+      row.required += required;
+      row.packed += Math.min(count(it.qtyScanned), required);
+    }
+  }
+  return Array.from(bySku.values()).map(it => ({...it, remaining:it.required-it.packed}))
+    .sort((a,b) => b.remaining-a.remaining || b.required-a.required || a.code.localeCompare(b.code));
+}
+
 async function refreshStaffList(){
   await loadDateIndex();
   if(!State.date){
@@ -2364,18 +2385,7 @@ async function refreshStaffList(){
     State.orders = [];
   }
 
-  // aggregate total PACKED (scanned) qty per product across today's orders — this reflects
-  // what actually shipped out so far, not what was merely ordered
-  const map = {}; // code -> {name, qty}
-  State.orders.forEach(o => {
-    if(o.cancelled) return; // cancelled orders never shipped — keep them out of the stock summary
-    o.items.forEach(it => {
-      if(!it.qtyScanned) return;
-      if(!map[it.code]) map[it.code] = { code: it.code, name: it.name || it.code, qty: 0 };
-      map[it.code].qty += it.qtyScanned;
-    });
-  });
-  const summary = Object.values(map).sort((a,b) => b.qty - a.qty);
+  const summary = buildDailyPackSummary(State.orders);
   State.dailySummary = summary;
 
   // preload thumbnails for the summary in the BACKGROUND — fetching each one is a network
@@ -2441,6 +2451,8 @@ function renderStaffList(){
     }).join('');
   }
 
+  const skuPackedTotal = State.dailySummary.reduce((sum,it) => sum+it.packed,0);
+  const skuRequiredTotal = State.dailySummary.reduce((sum,it) => sum+it.required,0);
   const summaryRows = State.dailySummary.map(it => {
     const photo = State.photoCache[it.code];
     const thumb = photo
@@ -2452,20 +2464,25 @@ function renderStaffList(){
         <div style="font-weight:600;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(it.name)}</div>
         <div class="mono muted" style="font-size:11px">${esc(it.code)}</div>
       </div>
-      <div style="font-family:var(--disp);font-weight:700;font-size:19px;color:var(--accent);flex-shrink:0">${it.qty}</div>
+      <div style="flex:0 0 auto;text-align:right;min-width:88px">
+        <div style="font-family:var(--disp);font-weight:800;font-size:20px;white-space:nowrap;color:${it.remaining===0?'var(--success)':'var(--accent)'}">${it.packed}/${it.required} <span style="font-size:11px;font-weight:500">ชิ้น</span></div>
+        <div style="font-size:11px;font-weight:600;color:${it.remaining===0?'var(--success)':'var(--warn)'}">${it.remaining===0?'✓ ครบแล้ว':'เหลือ '+it.remaining+' ชิ้น'}</div>
+        <div role="progressbar" aria-label="${esc(it.code)} แพ็คแล้ว" aria-valuemin="0" aria-valuemax="${it.required}" aria-valuenow="${it.packed}" style="height:4px;background:rgba(120,120,140,.15);border-radius:99px;margin-top:4px;overflow:hidden"><div style="height:100%;width:${Math.round(it.packed/it.required*100)}%;background:${it.remaining===0?'var(--success)':'var(--accent)'};border-radius:99px"></div></div>
+      </div>
     </div>`;
   }).join('');
 
   const summaryCard = total>0 ? `
     <div class="card" style="margin-bottom:14px">
       <div id="summary-toggle" style="display:flex;justify-content:space-between;align-items:center;cursor:pointer">
-        <div style="font-weight:700">✅ สรุปสินค้าที่แพ็คออกไปแล้ว <span class="muted" style="font-weight:400">(${State.dailySummary.length} รายการ)</span></div>
+        <div style="font-weight:700">📦 สรุปยอดแพ็คแยกตามสินค้า <span class="muted" style="font-weight:400">(${State.dailySummary.length} รายการ)</span></div>
         <div class="muted" style="font-size:13px">${State.summaryExpanded ? 'ซ่อน ▲' : 'ดูทั้งหมด ▼'}</div>
       </div>
+      <div class="muted" style="font-size:13px;margin-top:6px">แพ็คแล้ว / ต้องแพ็คทั้งหมด • รวม <strong style="color:var(--accent)">${skuPackedTotal}/${skuRequiredTotal} ชิ้น</strong> · เหลือ ${skuRequiredTotal-skuPackedTotal} ชิ้น</div>
       ${cancelled>0 ? `<div class="muted" style="font-size:12px;margin-top:6px">ไม่รวมออเดอร์ที่ยกเลิก ${cancelled} รายการ</div>` : ''}
       ${State.summaryExpanded ? (State.dailySummary.length
           ? `<div style="margin-top:12px;max-height:400px;overflow-y:auto">${summaryRows}</div>`
-          : `<div class="muted" style="font-size:13px;margin-top:10px">ยังไม่มีสินค้าที่สแกนแพ็คเลยในวันนี้</div>`) : ''}
+          : `<div class="muted" style="font-size:13px;margin-top:10px">ไม่มีสินค้าที่ต้องแพ็คในรอบวันที่เลือก</div>`) : ''}
     </div>
   ` : '';
 
