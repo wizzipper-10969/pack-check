@@ -1865,6 +1865,7 @@ const State = {
   photoCache: {}, // code -> dataURL or null
   dailySummary: [], // [{code,name,packed,required,remaining}] for the selected receiving batch
   summaryExpanded: true,
+  staffSku: '', // exact SKU filter for staff packing list only
   pendingPhotos: [], // [{id, dataUrl, fileName}] unmatched bulk-upload photos awaiting manual assignment
   setList: [], // [{code,name,components:[{code,name,qty}]}]
   setForm: null, // working draft {code,name,components:[{code,name,qty}]} or null when not editing
@@ -2406,6 +2407,22 @@ async function refreshStaffList(){
   }
 }
 
+function staffMatchesOrder(o, query, sku){
+  const items = Array.isArray(o.items) ? o.items : [];
+  if(sku && (o.cancelled || !items.some(it => orderItemSku(it.code) === sku))) return false;
+  const q = String(query || '').trim().toLowerCase();
+  if(!q) return true;
+  const fields = [o.orderId,o.customer,o.tracking,...(Array.isArray(o.originalOrderIds)?o.originalOrderIds:[]),
+    ...items.flatMap(it=>[it.code,it.name])];
+  return fields.some(v=>String(v??'').toLowerCase().includes(q));
+}
+function staffSkuOrderProgress(o, sku){
+  const lines=(o.items||[]).filter(it=>orderItemSku(it.code)===sku);
+  const required=lines.reduce((sum,it)=>sum+Math.max(0,Number(it.qtyRequired)||0),0);
+  const packed=lines.reduce((sum,it)=>sum+Math.max(0,Math.min(Number(it.qtyScanned)||0,Number(it.qtyRequired)||0)),0);
+  return {required,packed};
+}
+
 function renderStaffList(){
   const allStaffDates = [...new Set([todayStr(), ...State.dates])].sort().reverse();
   const dateOptions = allStaffDates.map(d => `<option value="${d}" ${d===State.date?'selected':''}>${fmtDateTH(d)}${d===todayStr()?' (วันนี้)':''}</option>`).join('');
@@ -2417,11 +2434,7 @@ function renderStaffList(){
   const progress = State.orders.filter(o => orderStatus(o)==='progress').length;
   const ordersRemaining = activeTotal - done;
 
-  const filtered = State.orders.filter(o => {
-    if(!State.search) return true;
-    const s = State.search.toLowerCase();
-    return o.orderId.toLowerCase().includes(s) || (o.customer||'').toLowerCase().includes(s);
-  });
+  const filtered = State.orders.filter(o => staffMatchesOrder(o,State.search,State.staffSku));
 
   let listHtml;
   if(!State.date || total===0){
@@ -2432,6 +2445,7 @@ function renderStaffList(){
     listHtml = filtered.map(o => {
       const st = orderStatus(o);
       const prog = orderProgress(o);
+      const skuProg = State.staffSku ? staffSkuOrderProgress(o,State.staffSku) : null;
       const label = st==='cancelled' ? 'ยกเลิกแล้ว' : st==='done' ? 'ครบถ้วน' : st==='progress' ? 'กำลังแพ็ค' : 'รอแพ็ค';
       return `<div class="order-item ${st}" data-id="${esc(o.orderId)}">
         <div class="meta">
@@ -2442,6 +2456,7 @@ function renderStaffList(){
           ${Array.isArray(o.originalOrderIds) ? `<div class="muted" style="font-size:11px;margin-top:1px">🔗 รวม ${o.originalOrderIds.length} ออเดอร์</div>` : ''}
           ${orderInfoLine(o,11,1)}
           ${boxPhotoBadgeHtml(o)}
+          ${skuProg ? `<div style="font-size:12px;font-weight:700;color:var(--accent);margin-top:5px">📦 สินค้าที่กรอง: ${skuProg.packed}/${skuProg.required} ชิ้น</div>` : ''}
         </div>
         <div style="text-align:right">
           <div class="progtext">${prog.scanned}/${prog.total} ชิ้น</div>
@@ -2458,7 +2473,8 @@ function renderStaffList(){
     const thumb = photo
       ? `<img class="thumb-sm" src="${photo}" style="width:48px;height:48px;aspect-ratio:1/1;object-fit:cover;border-radius:8px;flex:none">`
       : `<div class="thumb-sm-placeholder" style="width:48px;height:48px;aspect-ratio:1/1;font-size:18px;border-radius:8px;flex:none">🏷️</div>`;
-    return `<div class="row" style="align-items:center;margin-bottom:10px;gap:10px">
+    const sku = orderItemSku(it.code), selected = State.staffSku===sku;
+    return `<div class="row" data-staff-sku="${esc(sku)}" role="button" tabindex="0" aria-pressed="${selected}" aria-label="ดูออเดอร์สินค้า ${esc(it.code)}" style="align-items:center;margin-bottom:6px;gap:10px;cursor:pointer;padding:6px;border-radius:9px;border:1px solid ${selected?'var(--accent)':'transparent'};background:${selected?'rgba(100,66,225,.09)':'transparent'}">
       ${thumb}
       <div style="flex:1;min-width:0">
         <div style="font-weight:600;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(it.name)}</div>
@@ -2479,6 +2495,7 @@ function renderStaffList(){
         <div class="muted" style="font-size:13px">${State.summaryExpanded ? 'ซ่อน ▲' : 'ดูทั้งหมด ▼'}</div>
       </div>
       <div class="muted" style="font-size:13px;margin-top:6px">แพ็คแล้ว / ต้องแพ็คทั้งหมด • รวม <strong style="color:var(--accent)">${skuPackedTotal}/${skuRequiredTotal} ชิ้น</strong> · เหลือ ${skuRequiredTotal-skuPackedTotal} ชิ้น</div>
+      <div class="muted" style="font-size:12px;margin-top:4px">แตะสินค้าเพื่อดูออเดอร์ของสินค้านั้น</div>
       ${cancelled>0 ? `<div class="muted" style="font-size:12px;margin-top:6px">ไม่รวมออเดอร์ที่ยกเลิก ${cancelled} รายการ</div>` : ''}
       ${State.summaryExpanded ? (State.dailySummary.length
           ? `<div style="margin-top:12px;max-height:400px;overflow-y:auto">${summaryRows}</div>`
@@ -2515,7 +2532,18 @@ function renderStaffList(){
       ${cancelled>0 ? `<div class="stat"><div class="num" style="color:var(--danger)">${cancelled}</div><div class="lbl">ยกเลิก</div></div>` : ''}
     </div>
     ${summaryCard}
-    <input type="text" id="search-box" placeholder="ค้นหา Order ID หรือชื่อลูกค้า..." value="${esc(State.search)}">
+    <input type="text" id="search-box" placeholder="ค้นหา Order ID / เลขพัสดุ / ชื่อลูกค้า / SKU / ชื่อสินค้า..." value="${esc(State.search)}">
+    <div class="card" id="staff-product-filter" style="padding:10px 14px;margin:0 0 10px">
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+        <label for="staff-sku-filter" style="font-weight:700;flex:none">กรองตามสินค้า</label>
+        <select id="staff-sku-filter" style="flex:1;min-width:0;max-width:100%">
+          <option value="">ทุกสินค้า</option>
+          ${State.dailySummary.map(it=>`<option value="${esc(orderItemSku(it.code))}" ${State.staffSku===orderItemSku(it.code)?'selected':''}>${esc(it.code)} · ${esc(it.name)}</option>`).join('')}
+        </select>
+        <button type="button" class="btn secondary" id="staff-clear-product-filter" ${!State.staffSku&&!State.search?'disabled':''}>ล้างการค้นหา</button>
+      </div>
+      <div id="staff-product-results" class="muted" aria-live="polite" style="font-size:12px;margin-top:6px">พบ ${filtered.length} ออเดอร์${State.staffSku?' · เฉพาะสินค้าที่เลือก':''}</div>
+    </div>
     <div id="order-list">${listHtml}</div>
   `;
 }
@@ -2554,6 +2582,7 @@ function wireStaffList(){
   if(dsel){
     dsel.onchange = async (e) => {
       State.date = e.target.value;
+      State.staffSku = '';
       main_loading();
       await refreshStaffList();
       document.getElementById('main').innerHTML = renderStaffList();
@@ -2614,6 +2643,34 @@ function wireStaffList(){
       wireStaffList();
     };
   }
+  const renderProductFilteredList = (scrollToResults=false) => {
+    document.getElementById('main').innerHTML = renderStaffList();
+    wireStaffList();
+    if(scrollToResults) document.getElementById('staff-product-filter')?.scrollIntoView({block:'nearest'});
+  };
+  const skuSelect = document.getElementById('staff-sku-filter');
+  if(skuSelect) skuSelect.onchange = e => {
+    State.staffSku = e.target.value;
+    renderProductFilteredList();
+    document.getElementById('staff-sku-filter')?.focus();
+  };
+  document.querySelectorAll('[data-staff-sku]').forEach(row => {
+    const choose = () => {
+      const sku = row.getAttribute('data-staff-sku');
+      State.staffSku = State.staffSku === sku ? '' : sku;
+      State.search = '';
+      renderProductFilteredList(true);
+      document.getElementById('staff-sku-filter')?.focus({preventScroll:true});
+    };
+    row.onclick = choose;
+    row.onkeydown = e => { if(e.key==='Enter'||e.key===' '){e.preventDefault();choose();} };
+  });
+  const clearProductFilter = document.getElementById('staff-clear-product-filter');
+  if(clearProductFilter) clearProductFilter.onclick = () => {
+    State.staffSku = ''; State.search = '';
+    renderProductFilteredList();
+    document.getElementById('search-box')?.focus();
+  };
   const sb = document.getElementById('search-box');
   if(sb){
     sb.oninput = (e) => {
@@ -9123,6 +9180,10 @@ function refreshPhotoStatusOnScreen(){
   });
   const rows=photoFilterRows(scope),counts={all:rows.length,sent:rows.filter(hasSavedBoxPhoto).length,missing:rows.filter(o=>!hasSavedBoxPhoto(o)).length,'packed-missing':rows.filter(o=>!hasSavedBoxPhoto(o)&&orderStatus(o)==='done').length};
   panel.querySelectorAll('[data-photo-filter]').forEach(button=>{const filter=button.dataset.photoFilter;button.setAttribute('aria-pressed',String(filter===State.boxPhotoFilters[scope]));button.querySelector('[data-photo-count]').textContent=counts[filter];});
+  if(scope==='staff'){
+    const result=root.querySelector('#staff-product-results');
+    if(result) result.textContent='พบ '+visible+' ออเดอร์'+(State.staffSku?' · เฉพาะสินค้าที่เลือก':'')+' (ตามตัวกรองที่ใช้อยู่)';
+  }
   root.querySelector('[data-photo-empty]')?.remove();
   if(cards&&!visible){const empty=document.createElement('div');empty.className='empty';empty.dataset.photoEmpty='';empty.textContent='ไม่มีออเดอร์ตรงกับตัวกรองและคำค้นนี้';root.querySelector('#order-list')?.append(empty);}
 }
