@@ -1168,7 +1168,9 @@ body:has(#pc-filters[open]){overflow:hidden}
  nav.tabs:has(#tab-staff[data-mobile-active=true]) .pc-nav-highlight{opacity:0}
  nav.tabs #tab-staff{grid-column:3;grid-row:1;color:#145eb5;justify-content:flex-end;gap:4px}
  nav.tabs #tab-staff .tab-ic{flex:none;width:62px;height:62px;background:linear-gradient(145deg,#54baff,#0861ea 80%);color:white;border-radius:50%;border:4px solid #eff6ff;box-shadow:0 6px 16px #065ece55,inset 0 2px 3px #ffffff77;transition:transform .4s cubic-bezier(.22,1.6,.45,1)}
- nav.tabs #tab-staff .tab-ic svg{width:31px;height:31px}
+ /* The raised circle extends above the button's original hit area. */
+ nav.tabs #tab-staff .tab-ic{pointer-events:auto;touch-action:manipulation}
+ nav.tabs #tab-staff .tab-ic svg{width:31px;height:31px;pointer-events:none}
  nav.tabs button[data-mobile-active=true] .tab-ic{transform:translateY(-3px) scale(1.12)}
  nav.tabs #tab-staff[data-mobile-active=true] .tab-ic{transform:translateY(-4px) scale(1.08)}
  nav.tabs #tab-staff:active .tab-ic{transform:translateY(1px) scale(.92)}
@@ -3055,6 +3057,7 @@ function wireStaffList(){
     };
   }
 
+  document.dispatchEvent(new Event('pc-staff-scanner-ready'));
   const dsel = document.getElementById('date-select');
   if(dsel){
     dsel.onchange = async (e) => {
@@ -4713,7 +4716,15 @@ function showScannerPopup(){
   const close=()=>{stopCamera().catch(()=>{});};
   overlay.querySelector('.pc-scanner-close').onclick=close;
   overlay.querySelector('.pc-scanner-manual').onclick=()=>{session.returnToInput=true;close();};
-  overlay.onclick=e=>{if(e.target===overlay)close();};
+  // A mobile tap on the scan tab opens this popup on pointerup. Its
+  // subsequent click may land on the backdrop without a new pointerdown.
+  let backdropPress=false;
+  overlay.onpointerdown=e=>{backdropPress=e.target===overlay;};
+  overlay.onpointercancel=()=>{backdropPress=false;};
+  overlay.onclick=e=>{
+    if(backdropPress && e.target===overlay)close();
+    backdropPress=false;
+  };
   session.keys=e=>{
     if(e.key==='Escape'){e.preventDefault();e.stopPropagation();close();}
     if(e.key==='Tab'){
@@ -9483,12 +9494,38 @@ loadAutoBotConfig();
   const highlight=document.createElement('span');highlight.className='pc-nav-highlight';highlight.setAttribute('aria-hidden','true');nav.prepend(highlight);nav.classList.add('pc-nav-initial');
   let overlay=null,previousOverflow='',restoreFocus=null;
   let pendingTab=null,pressTab=null,navigationFrame=0,navigationTimer=0,tap=null,suppressClickUntil=0;
+  const scanTab=document.getElementById('tab-staff');
+  let scanRequestTimer=0;
+  function cancelScanRequest(){
+    clearTimeout(scanRequestTimer);
+    scanRequestTimer=0;
+  }
+  function openStaffScanner(){
+    if(!mobile.matches || document.hidden || overlay || document.querySelector('.modal-overlay.show,dialog[open],.pc-scanner-overlay'))return;
+    const camera=document.getElementById(State.staffSub==='detail'?'cam-toggle':'order-cam-toggle');
+    if(!pendingTab && State.view==='staff' && camera){
+      cancelScanRequest();
+      if(!camera.disabled && !State.camActive)camera.click();
+      return;
+    }
+    // A quick second tap can precede the new list and its scan handler.
+    cancelScanRequest();
+    scanRequestTimer=setTimeout(cancelScanRequest,8000);
+    toast('กำลังโหลดรายการเพื่อเปิดกล้อง');
+  }
+  document.addEventListener('pc-staff-scanner-ready',()=>{
+    if(!scanRequestTimer)return;
+    cancelScanRequest();
+    if(State.view==='staff' && !pendingTab)openStaffScanner();
+  });
+  document.addEventListener('visibilitychange',()=>{if(document.hidden)cancelScanRequest();});
   function cancelNavigation(){
     cancelAnimationFrame(navigationFrame);clearTimeout(navigationTimer);pendingTab=null;
   }
   function update(){
     const view=pressTab||pendingTab||State.view;
     const selected=overlay?'settings':primary.includes(view)?view:'settings';
+    scanTab.setAttribute('aria-label',mobile.matches&&selected==='staff'?'สแกนแพ็ค แตะเพื่อเปิดกล้องสแกน':'สแกนแพ็ค');
     const selectedButton=selected==='settings'?settings:document.getElementById('tab-'+selected);
     nav.querySelectorAll('button').forEach(button=>{
       const chosen=mobile.matches?button===selectedButton:button.id==='tab-'+State.view;
@@ -9507,6 +9544,7 @@ loadAutoBotConfig();
   }
   function show(){
     if(!mobile.matches)return;
+    cancelScanRequest();
     cancelNavigation();pressTab=null;
     if(overlay){close();return;}
     restoreFocus=document.activeElement;previousOverflow=document.body.style.overflow;
@@ -9537,15 +9575,15 @@ loadAutoBotConfig();
   }
   settings.onclick=show;
   const previousSetTab=setTab;
-  setTab=function(tab){cancelNavigation();pressTab=null;close(false);const result=previousSetTab(tab);update();return result;};
+  setTab=function(tab){if(tab!=='staff')cancelScanRequest();cancelNavigation();pressTab=null;close(false);const result=previousSetTab(tab);update();return result;};
   function navigate(tab){
     if(!mobile.matches){setTab(tab);return;}
-    if(tab==='staff' && State.view==='staff' && !pendingTab){
+    if(tab==='staff' && (pendingTab||State.view)==='staff'){
       pressTab=null;update();
-      const camera=document.getElementById(State.staffSub==='detail'?'cam-toggle':'order-cam-toggle');
-      if(camera)camera.click();
+      openStaffScanner();
       return;
     }
+    cancelScanRequest();
     if(pendingTab===tab || (!pendingTab && State.view===tab)){pressTab=null;update();return;}
     cancelNavigation();pendingTab=tab;pressTab=null;update();
     // Paint touch feedback before starting the existing view/data work.
@@ -9578,7 +9616,7 @@ loadAutoBotConfig();
     if(event.isTrusted && event.detail>0 && performance.now()<suppressClickUntil){event.preventDefault();event.stopImmediatePropagation();}
   },true);
   // Preserve the existing desktop sidebar and all original routes and handlers.
-  mobile.addEventListener('change',()=>{cancelNavigation();tap=null;pressTab=null;if(!mobile.matches)close(false);update();});
+  mobile.addEventListener('change',()=>{cancelScanRequest();cancelNavigation();tap=null;pressTab=null;if(!mobile.matches)close(false);update();});
   window.addEventListener('resize',update);
   if(typeof ResizeObserver!=='undefined')new ResizeObserver(update).observe(nav);
   update();requestAnimationFrame(()=>{update();requestAnimationFrame(()=>nav.classList.remove('pc-nav-initial'));});
