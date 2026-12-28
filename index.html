@@ -1734,6 +1734,7 @@ async function sBatchSet(entries, onProgress){
 }
 // keys: [string] — deletes all of them in as few round-trips as possible
 async function sBatchDelete(keys){
+  keys=keys.filter(k=>!cpProtectedKey(k));
   if(!backendReady || !keys.length) return;
   const CHUNK = 400;
   for(let i=0; i<keys.length; i+=CHUNK){
@@ -2206,8 +2207,8 @@ async function readDateIndexStrict(){
 }
 async function addDateToIndex(date){
   dateIndexReadAt=0;
-  const arr = await readDateIndexStrict();
-  if(!arr.includes(date)){ arr.push(date); await rawSet('dateindex', JSON.stringify(arr)); }
+  const ref=db.collection('packcheck').doc(sanitizeDocId('dateindex'));
+  await db.runTransaction(async tx=>{const snap=await tx.get(ref);const arr=snap.exists?JSON.parse(snap.data().value):[];if(!Array.isArray(arr))throw Error('ดัชนีวันที่ไม่ถูกต้อง');if(!arr.includes(date))tx.set(ref,{value:JSON.stringify([...arr,date]),updatedAt:Date.now()});});
 }
 async function removeDateFromIndex(date){
   dateIndexReadAt=0;
@@ -2225,7 +2226,7 @@ async function clearOrdersForDate(date){
     keys = await rawList('order:'+date+':'); // throw ถ้าอ่านไม่ได้ (เดิม sList คืน [] เงียบๆ)
   }
   await sBatchDelete(keys);
-  await removeDateFromIndex(date);
+  // Retain the date index: a ChatOrder transfer can be concurrent with clear.
 }
 
 async function sGetWithRetry(key, shared, maxRetries){
@@ -2814,6 +2815,7 @@ async function refreshStaffList(){
 
 // The quick status tiles and the filter sheet share one status selection.
 const staffFilterFields = {
+  orderOrigin:['ช่องทางรับออเดอร์',{all:'ทุกช่องทาง',chat:'ChatOrder',tiktok:'TikTok / นำเข้า'}],
   status:['สถานะแพ็ค',{all:'ทุกสถานะ',pending:'ยังไม่ครบ',waiting:'รอแพ็ค',progress:'กำลังแพ็ค',done:'ครบแล้ว',cancelled:'ยกเลิก',issues:'ติดปัญหา'}],
   photo:['รูปกล่อง',{all:'ทุกรายการ',sent:'ส่งรูปแล้ว',missing:'ยังไม่ส่งรูป','packed-missing':'ครบแต่ขาดรูป'}],
   tracking:['เลขพัสดุ',{all:'ทั้งหมด',yes:'มีเลขพัสดุ',no:'ไม่มีเลขพัสดุ'}],
@@ -2832,6 +2834,7 @@ function setStaffFilters({status='all',photo='all',sku='',...extra}={}){
 }
 function matchesStaffFilters(o,f){
   const st=orderStatus(o), issues=!!o.issueTags?.length;
+  if(f.orderOrigin && f.orderOrigin!=='all' && cpIsPack(o)!==(f.orderOrigin==='chat'))return false;
   const statuses={all:true,pending:st==='pending'||st==='progress',waiting:st==='pending',progress:st==='progress',done:st==='done',cancelled:st==='cancelled',issues};
   if(!statuses[f.status] || !photoStatusMatches(o,f.photo))return false;
   if(f.issue && f.issue!=='all' && issues!==(f.issue==='yes'))return false;
@@ -2910,7 +2913,7 @@ function staffMatchesOrder(o, query, sku){
   if(sku && (o.cancelled || !items.some(it => orderItemSku(it.code) === sku))) return false;
   const q = String(query || '').trim().toLowerCase();
   if(!q) return true;
-  const fields = [o.orderId,o.customer,o.tracking,...(Array.isArray(o.originalOrderIds)?o.originalOrderIds:[]),
+  const fields = [o.orderId,o.chatOrderId,o.source,o.customer,o.tracking,...(Array.isArray(o.originalOrderIds)?o.originalOrderIds:[]),
     ...items.flatMap(it=>[it.code,it.name])];
   return fields.some(v=>String(v??'').toLowerCase().includes(q));
 }
@@ -2944,6 +2947,7 @@ function renderStaffList(){
         <div class="meta">
           <div class="oid">${esc(o.orderId)}</div>
           <div class="cust">${esc(o.customer||'-')}</div>
+          ${cpIsPack(o)?'<span class="pill" style="background:#d9f7ec;color:#087759">ChatOrder · '+esc(o.chatOrderId)+'</span>':''}
           ${liveBadgeHtml(o,true)}
           ${o.tracking ? `<div class="mono muted" style="font-size:11px;margin-top:1px">📦 ${esc(o.tracking)}</div>` : ''}
           ${Array.isArray(o.originalOrderIds) ? `<div class="muted" style="font-size:11px;margin-top:1px">🔗 รวม ${o.originalOrderIds.length} ออเดอร์</div>` : ''}
@@ -3015,7 +3019,7 @@ function renderStaffList(){
     <details class="pc-tools"><summary>เครื่องมือแพ็คและส่งออก</summary>
       <div class="toolbar-actions-grid">
         <button class="btn secondary" type="button" id="reprint-unpacked-btn" ${!State.date?'disabled':''}>🖨️ เลือกพิมพ์ใบปะหน้าใหม่</button>
-        <button class="btn secondary" id="export-stock-btn" ${!State.date||total===0?'disabled':''}>📊 Export สรุปสต็อก</button>
+        <button class="btn secondary" id="export-stock-btn" ${!State.date||total===0?'disabled':''}>📊 Export สรุปสต็อก (ไม่รวม ChatOrder)</button>
         <button class="btn secondary" id="export-photos-btn" ${!State.date||total===0?'disabled':''}>🗂️ Export รูป (ZIP)</button>
         <button class="btn secondary" id="voice-toggle-btn">${voiceToggleLabel()}</button>
         <button class="btn secondary" id="clear-date-btn" style="color:var(--danger);border-color:rgba(239,68,68,0.28)" ${!State.date||total===0?'disabled':''}>🗑️ เคลียร์วันนี้</button>
@@ -3073,7 +3077,9 @@ function wireStaffList(){
   if(clearBtn){
     clearBtn.onclick = async () => {
       if(!State.date) return;
-      const ok = confirm('ลบออเดอร์ทั้งหมดของวันที่ '+fmtDateTH(State.date)+' ('+State.orders.length+' ออเดอร์) ใช่หรือไม่? การลบนี้ย้อนกลับไม่ได้');
+      const clearable=State.orders.filter(o=>!cpIsPack(o)).length;
+      if(!clearable){toast('ไม่มีออเดอร์ TikTok ให้นำออก (ChatOrder จะเก็บไว้)');return;}
+      const ok = confirm('ลบออเดอร์ที่ไม่ใช่ ChatOrder ของวันที่ '+fmtDateTH(State.date)+' ('+clearable+' ออเดอร์) ใช่หรือไม่? การลบนี้ย้อนกลับไม่ได้');
       if(!ok) return;
       clearBtn.disabled = true; clearBtn.textContent = 'กำลังลบ...';
       try{
@@ -3084,7 +3090,7 @@ function wireStaffList(){
         clearBtn.disabled = false; clearBtn.textContent = '🗑 เคลียร์วันนี้';
         return;
       }
-      toast('เคลียร์ออเดอร์ของวันที่ '+fmtDateTH(State.date)+' แล้ว');
+      toast('เคลียร์ออเดอร์ที่ไม่ใช่ ChatOrder แล้ว');
       main_loading();
       await refreshStaffList();
       document.getElementById('main').innerHTML = renderStaffList();
@@ -3093,7 +3099,7 @@ function wireStaffList(){
   }
   const exportBtn = document.getElementById('export-stock-btn');
   if(exportBtn){
-    exportBtn.onclick = () => exportStockReport(State.date, State.orders);
+    exportBtn.onclick = () => exportStockReport(State.date, State.orders.filter(o=>!cpIsPack(o)));
   }
   const voiceBtn = document.getElementById('voice-toggle-btn');
   if(voiceBtn){
@@ -3174,7 +3180,7 @@ async function exportStockReport(date, orders, withPhotos){
   // left the warehouse today, so it's the correct number to deduct from stock (not the
   // ordered qty, which may be higher if an order was only partially packed)
   const totals = {}; // code -> {name, qtyPacked, orderCount}
-  activeOrders.forEach(o => {
+  activeOrders.filter(o=>!cpIsPack(o)).forEach(o => {
     o.items.forEach(it => {
       if(!it.qtyScanned) return;
       if(!totals[it.code]) totals[it.code] = { name: it.name || it.code, qtyPacked: 0, orderCount: 0 };
@@ -3184,7 +3190,7 @@ async function exportStockReport(date, orders, withPhotos){
   });
 
   const codes = Object.keys(totals).sort((a,b) => a.localeCompare(b));
-  if(codes.length===0){ toast('ยังไม่มีสินค้าที่สแกนแพ็คเลยในวันนี้'); return; }
+  if(codes.length===0&&!withPhotos){ toast('ยังไม่มีสินค้า TikTok ที่สแกนแพ็คในวันนี้'); return; }
 
   // --- optional: gather the box (evidence) photos of this day's orders ---
   const photoFiles = {}; // orderId -> { dataUrl, file }
@@ -3219,6 +3225,7 @@ async function exportStockReport(date, orders, withPhotos){
 
   const wsData = [
     ['รหัสสินค้า (SKU)', 'ชื่อสินค้า', 'จำนวนที่แพ็คไป (ชิ้น)', 'จำนวนออเดอร์ที่มีสินค้านี้'],
+    ['หมายเหตุ: ยอดสต็อกไม่รวม ChatOrder ซึ่งบันทึกสต็อกที่ระบบต้นทางแล้ว'],
     ...codes.map(c => [c, totals[c].name, totals[c].qtyPacked, totals[c].orderCount]),
     [],
     ['รวมออเดอร์ทั้งหมดของวันนี้ (ไม่รวมที่ยกเลิก)', activeOrders.length],
@@ -3662,6 +3669,8 @@ function wireDetail(){
 
 async function handleScan(code){
   const o = State.currentOrder;
+  if(!o)return;
+  if(cpIsPack(o))return cpHandleChatScan(code,o);
   if(orderStatus(o)==='cancelled'){
     beep('error');
     showFeedback('danger', '✕ ออเดอร์นี้ถูกยกเลิกแล้ว');
@@ -3941,6 +3950,129 @@ function apiShipmentRefs(orders){
   }
   return [...refs.values()];
 }
+// CHATPACK_BRIDGE_V1 — shared pure validation; do not alter existing TikTok rows.
+function cpSourceKey(date,id){
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(String(date))||!/^[-A-Za-z0-9_]{1,75}$/.test(String(id)))throw Error('วันที่หรือเลขออเดอร์ ChatOrder ไม่ถูกต้อง');
+  return 'CHAT-'+date+'-'+id;
+}
+function cpIsPack(o){return !!(o && (o.source==='ChatOrder' || String(o.orderId||'').startsWith('CHAT-')));}
+function cpRows(o){
+  if(!o || !Array.isArray(o.items))throw Error('รายการสินค้าไม่ถูกต้อง');
+  if(!['รอดำเนินการ','กำลังจัดส่ง'].includes(o.status||'รอดำเนินการ'))throw Error('สถานะไม่พร้อมแพ็ค: '+(o.status||''));
+  if(String(o.shipping||'')==='รับที่ร้าน'||String(o.shipping||'')==='หน้าร้าน'||String(o.shipping||'').includes('ซื้อที่ร้าน'))throw Error('ออเดอร์รับที่ร้าน');
+  const map=new Map();
+  for(const it of o.items){
+    if(!it||it.isFee||it.isDiscount||/^(__SHIPPING_FEE__|__DISCOUNT__)$/.test(String(it.code||''))||/^(ค่าส่ง|ค่าจัดส่ง|ค่าขนส่ง|ส่วนลด|shipping)/i.test(String(it.name||'')))continue;
+    const qty=Number(it.qty), held=Number(it.boQty||0);
+    if(!Number.isSafeInteger(qty)||!Number.isSafeInteger(held)||qty<0||held<0||held>qty)throw Error('จำนวนสินค้าไม่ถูกต้อง');
+    if(qty===held)continue;
+    const code=String(it.code||'').trim(),name=String(it.name||code).trim();
+    if(it.isCustom||!code||!/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(code))throw Error('สินค้ายังไม่มี SKU ที่สแกนได้: '+(name||'ไม่ระบุ'));
+    const gift=!!(it.gift||it.isGift||String(o.orderType).toLowerCase()==='gift');
+    const key=(gift?'gift:':'paid:')+code.toLowerCase();
+    if(map.has(key))map.get(key).qty+=qty-held;
+    else map.set(key,{code,name,qty:qty-held,gift});
+  }
+  const rows=[...map.values()].sort((a,b)=>(String(a.gift)+a.code.toLowerCase()).localeCompare(String(b.gift)+b.code.toLowerCase()));
+  if(!rows.length)throw Error('ไม่มีสินค้าที่พร้อมแพ็ค');
+  return rows;
+}
+function cpSignature(o){
+  return JSON.stringify([cpRows(o).map(x=>[x.code.toLowerCase(),x.qty,x.gift]),String(o.shipping||''),String(o.orderId||''),String(o.date||'')]);
+}
+function cpExpand(rows,defs){
+  const map=new Map();
+  for(const r of rows){
+    const def=defs.find(d=>d.matchBy==='name'?String(d.matchValue||'').trim().toLowerCase()===r.name.toLowerCase():String(d.matchValue||d.code||'').trim().toLowerCase()===r.code.toLowerCase());
+    const cs=def?.components;
+    const bundle=Array.isArray(cs)&&cs.length>0&&!(cs.length===1&&String(cs[0].code).toLowerCase()===r.code.toLowerCase());
+    const parts=bundle?cs:[{code:r.code,name:r.name,qty:1}];
+    for(const part of parts){
+      const code=String(part.code||'').trim(),mult=Number(part.qty??1),n=r.qty*mult;
+      if(!code||!Number.isSafeInteger(mult)||mult<1||!Number.isSafeInteger(n)||n<1)throw Error('ส่วนประกอบเซทไม่ถูกต้อง: '+r.code);
+      const key=(r.gift?'gift:':'paid:')+code.toLowerCase();
+      if(map.has(key))map.get(key).qtyRequired+=n;
+      else map.set(key,{code,name:String(part.name||code),qtyRequired:n,qtyScanned:0,qtyVerified:0,...(r.gift?{gift:true}:{})});
+    }
+  }
+  return [...map.values()];
+}
+function cpItemSig(items){return JSON.stringify(items.map(x=>[String(x.code).toLowerCase(),Number(x.qtyRequired),!!x.gift]).sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b))));}
+function cpHasProgress(o){return !!(o.cancelled||o.boxPhotoAt||o.verifiedAt||o.itemsManuallyEdited||o.items?.some(x=>Number(x.qtyScanned)>0||Number(x.qtyVerified)>0)||o.activityLog?.length);}
+
+function cpFindScan(orders,raw){
+  const code=String(raw||'').trim();
+  if(!code)return {match:null,ambiguous:false};
+  const qr=code.match(/^(\d{4}-\d{2}-\d{2})\|([-A-Za-z0-9_]+)$/);
+  if(qr){
+    const matches=orders.filter(o=>cpIsPack(o)&&o.chatOrderDate===qr[1]&&o.chatOrderId===qr[2]);
+    return {match:matches.length===1?matches[0]:null,ambiguous:matches.length>1};
+  }
+  const exact=orders.filter(o=>cpIsPack(o)?[o.orderId,o.chatOrderId,o.tracking].filter(Boolean).some(v=>String(v)===code):shipmentScanMatch(o,code));
+  if(exact.length)return {match:exact.length===1?exact[0]:null,ambiguous:exact.length>1};
+  const loose=orders.filter(o=>!cpIsPack(o)&&((o.tracking && (code.includes(o.tracking)||o.tracking.includes(code)))||code.includes(o.orderId)));
+  return {match:loose.length===1?loose[0]:null,ambiguous:loose.length>1};
+}
+async function cpCheckSource(o){
+  if(!cpIsPack(o))return true;
+  try{
+    const id=cpSourceKey(o.chatOrderDate,o.chatOrderId);
+    if(id!==o.orderId)throw Error('รหัส ChatOrder ไม่ตรง');
+    const raw=await rawGet('corder:'+o.chatOrderDate+':'+sanitizeKeyPart(o.chatOrderId));
+    if(!raw)throw Error('ออเดอร์ต้นทางถูกลบหรือย้ายวันที่');
+    const src=JSON.parse(raw);
+    if(cpSignature(src)!==o.chatSourceSignature)throw Error('รายการต้นทางเปลี่ยนแปลง');
+    return true;
+  }catch(e){beep('error');showFeedback('danger','⚠ '+e.message+' — ตรวจ ChatOrder แล้วส่งรายการใหม่ก่อนแพ็ค');return false;}
+}
+function cpProtectedKey(k){return /^order:\d{4}-\d{2}-\d{2}:CHAT-/.test(String(k));}
+async function cpCommitScan(date,order,code){
+  const col=db.collection('packcheck'), ref=k=>col.doc(sanitizeDocId(k));
+  const target=ref(orderKey(date,order.orderId));
+  return db.runTransaction(async tx=>{
+    const snap=await tx.get(target);
+    if(!snap.exists)throw Error('ไม่พบรายการล่าสุด');
+    const o=JSON.parse(snap.data().value);
+    if(!cpIsPack(o)||cpSourceKey(o.chatOrderDate,o.chatOrderId)!==o.orderId)throw Error('รหัสออเดอร์ไม่ตรง');
+    const src=await tx.get(ref('corder:'+o.chatOrderDate+':'+sanitizeKeyPart(o.chatOrderId)));
+    if(!src.exists||cpSignature(JSON.parse(src.data().value))!==o.chatSourceSignature)throw Error('ออเดอร์ต้นทางเปลี่ยน กรุณาตรวจ ChatOrder แล้วส่งใหม่');
+    if(orderStatus(o)==='cancelled')throw Error('ออเดอร์ถูกยกเลิกแล้ว');
+    const i=orderItemScanIndex(o.items,code,'qtyScanned');
+    if(i<0)return {status:'wrong',order:o};
+    const item=o.items[i];
+    if(item.qtyScanned>=item.qtyRequired)return {status:'full',order:o,item};
+    item.qtyScanned=(Number(item.qtyScanned)||0)+1;
+    const staff=State.staffName||'ไม่ระบุชื่อ', ts=Date.now();
+    o.packedBy=staff;
+    o.activityLog=[...(Array.isArray(o.activityLog)?o.activityLog:[]),{ts,staff,code:item.code,name:item.name,...(item.gift?{gift:true}:{})}].slice(-300);
+    o.updatedAt=ts;
+    tx.set(target,{value:JSON.stringify(o),updatedAt:ts});
+    return {status:'ok',order:o,item,index:i,ts};
+  });
+}
+let cpChatScanBusy=false;
+async function cpHandleChatScan(code,old){
+  if(cpChatScanBusy)return;
+  cpChatScanBusy=true;
+  const date=State.date;
+  try{
+    const r=await cpCommitScan(date,old,code);
+    if(State.date!==date||State.currentOrder?.orderId!==old.orderId)return;
+    State.currentOrder=r.order;
+    if(r.status==='wrong'){beep('error');showFeedback('danger','✕ ไม่พบรหัส "'+code+'" ในออเดอร์นี้');return;}
+    if(r.status==='full'){beep('warn');showFeedback('warn','⚠ '+r.item.name+' ครบจำนวนแล้ว ('+r.item.qtyRequired+')');return;}
+    State.lastScan={orderId:r.order.orderId,code:r.item.code,itemKey:orderItemKey(r.item),idx:r.index,ts:r.ts};
+    const done=orderStatus(r.order)==='done';
+    beep(done?'done':'success');
+    if(done){showFeedback('success','✅ แพ็คออเดอร์ '+r.order.chatOrderId+' ครบแล้ว! ถ่ายรูปกล่องเพื่อปิดออเดอร์');speakPackDone();}
+    else {showFeedback('success','✓ '+(r.item.gift?'ของแถม: ':'')+r.item.name+' ('+r.item.qtyScanned+'/'+r.item.qtyRequired+')');speakText('เหลือ '+orderRemainingPieces(r.order)+' ชิ้น');}
+    render();
+    if(done){const panel=orderPanel;setTimeout(()=>{if(panel&&orderPanel===panel&&!panel.closing&&State.currentOrder?.orderId===r.order.orderId)openBoxPhotoModal(State.currentOrder,true);},900);}
+    else setTimeout(()=>document.getElementById('scan-input')?.focus(),50);
+  }catch(e){beep('error');showFeedback('danger','⚠ '+e.message+' — ยังไม่บันทึกการสแกนครั้งนี้');}
+  finally{cpChatScanBusy=false;}
+}
+
 function shipmentScanMatch(order,code){
   const values=[order.orderId,order.tracking,...(order.originalOrderIds||[]),...(order.shipmentRefs||[]).flatMap(r=>[r.orderId,r.tracking])].filter(Boolean).map(String);
   // Exact tokens tolerate scanner wrappers without accepting short substring matches.
@@ -3981,11 +4113,9 @@ async function verifyShipmentLabel(match,code){
 async function handleOrderLookupScan(raw){
   const code = raw.trim();
   if(!code) return;
-  let match = State.orders.find(o => shipmentScanMatch(o,code));
-  if(!match){
-    // fallback: loose contains-match, in case the scanned QR/barcode has extra characters around the number
-    match = State.orders.find(o => (o.tracking && (code.includes(o.tracking) || o.tracking.includes(code))) || code.includes(o.orderId));
-  }
+  const found=cpFindScan(State.orders,code);
+  if(found.ambiguous){beep('error');showFeedback('danger','พบหลายออเดอร์ กรุณาสแกน QR ใบที่ถูกต้อง');return;}
+  const match=found.match;
   if(!match){
     beep('error');
     showFeedback('danger', '✕ ไม่พบออเดอร์ที่ตรงกับ "'+code+'" ในวันที่ '+fmtDateTH(State.date));
@@ -4132,6 +4262,7 @@ function renderVerifyList(){
         <div class="meta">
           <div class="oid">${esc(o.orderId)}</div>
           <div class="cust">${esc(o.customer||'-')}</div>
+          ${cpIsPack(o)?'<span class="pill" style="background:#d9f7ec;color:#087759">ChatOrder · '+esc(o.chatOrderId)+'</span>':''}
           ${liveBadgeHtml(o,true)}
           ${o.tracking ? `<div class="mono muted" style="font-size:11px;margin-top:1px">📦 ${esc(o.tracking)}</div>` : ''}
           ${orderInfoLine(o,11,1)}
@@ -4296,15 +4427,15 @@ async function handleVerifyLookupScan(raw){
   const code = raw.trim();
   if(!code) return;
   lastVerifyScanAt = Date.now();
-  let match = State.verifyOrders.find(o => shipmentScanMatch(o,code));
-  if(!match){
-    match = State.verifyOrders.find(o => (o.tracking && (code.includes(o.tracking) || o.tracking.includes(code))) || code.includes(o.orderId));
-  }
+  const found=cpFindScan(State.verifyOrders,code);
+  if(found.ambiguous){beep('error');showFeedback('danger','พบหลายออเดอร์ กรุณาสแกน QR ใบที่ถูกต้อง');return;}
+  const match=found.match;
   if(!match){
     beep('error');
     showFeedback('danger', '✕ ไม่พบออเดอร์ที่ตรงกับ "'+code+'" ในวันที่ '+fmtDateTH(State.date));
     return;
   }
+  if(!(await cpCheckSource(match)))return;
   if(orderStatus(match) !== 'done'){
     const p = orderProgress(match);
     beep('warn');
@@ -5146,7 +5277,7 @@ function wireAdmin(){
       const orderIdRaw = String(r[oh]||'').trim();
       const codeRaw = String(r[ch]||'').trim();
       // guard against stray sub-header / description rows or blank rows slipping through
-      if(!orderIdRaw || !codeRaw){ skippedInvalid++; return; }
+      if(!orderIdRaw || !codeRaw || orderIdRaw.startsWith('CHAT-')){ skippedInvalid++; return; }
       const orderId = orderIdRaw;
       const code = codeRaw;
       if(!grouped[orderId]) grouped[orderId] = { orderId, customer: custH ? String(r[custH]||'').trim() : '', tracking: trackH ? String(r[trackH]||'').trim() : '', orderDate: dateH ? normOrderDate(r[dateH]) : '', source: (srcH && !isNumericLike(r[srcH]) ? String(r[srcH]||'').trim() : '') || srcDefault, creator: creatorH ? String(r[creatorH]||'').trim() : '', orderedSkus: [], items: [] };
@@ -5233,6 +5364,7 @@ function wireAdmin(){
         if(!raw) return;
         try{
           const doc = JSON.parse(raw);
+          if(cpIsPack(doc))return;
           allExistingDocsByKey[key] = doc;
           collectOriginalIds(doc).forEach(id => { prevByOriginalId[id] = key; });
         }catch(e){}
@@ -5908,7 +6040,7 @@ document.getElementById('pz-live-proof').oninput = prizeRenderCount;
 
 /* ============ BULK GIFT (ใส่ของแถมให้หลายออเดอร์) ============ */
 State.bulkGift = { item: null, picked: new Set() };
-function bgOrders(){ return (State.orders || []).filter(o => orderStatus(o) !== 'cancelled'); }
+function bgOrders(){ return (State.orders || []).filter(o => !cpIsPack(o) && orderStatus(o) !== 'cancelled'); }
 function bgHasGift(o){
   const g = State.bulkGift.item;
   return !!(g && findGiftRow(o, g.code));
@@ -7758,6 +7890,7 @@ async function upsertApiOrdersToPackCheck(apiOrdersList, silent = false, autoDon
   existingEntries.forEach(en => {
     try{
       const doc = JSON.parse(en.value);
+      if(cpIsPack(doc))return;
       existingDocsByKey[en.key] = doc;
       const origIds = (Array.isArray(doc.originalOrderIds) && doc.originalOrderIds.length) ? doc.originalOrderIds : [doc.orderId];
       origIds.forEach(id => { existingByOrigId[id] = { key: en.key, doc }; });
@@ -8863,7 +8996,7 @@ function closeUnpackedReprint(){
 // Manual reprint selection v1
 function reprintPacked(order){return !!order.items?.length&&order.items.every(i=>Number(i.qtyScanned||0)>=Number(i.qtyRequired||0));}
 function selectableReprintRows(entries){
-  return entries.map(entry=>JSON.parse(entry.value)).filter(order=>!order.cancelled&&Array.isArray(order.items)&&order.items.some(i=>Number(i.qtyRequired)>0));
+  return entries.map(entry=>JSON.parse(entry.value)).filter(order=>!cpIsPack(order)&&!order.cancelled&&Array.isArray(order.items)&&order.items.some(i=>Number(i.qtyRequired)>0));
 }
 async function readSelectableReprintRows(date){
   if(!/^\d{4}-\d{2}-\d{2}$/.test(date))throw new Error('กรุณาเลือกวันที่ก่อน');
